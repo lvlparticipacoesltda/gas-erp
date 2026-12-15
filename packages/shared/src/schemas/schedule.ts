@@ -131,10 +131,20 @@ function dateKeyToUtcDayNumber(key: string): number {
   return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
 }
 
-/** Dia de plantão no ciclo 12x36: a data âncora trabalha, a seguinte folga, e assim por diante. */
-export function isTwelveThirtySixWorkDay(dateKey: string, anchorKey: string): boolean {
+/**
+ * Dia de plantão no ciclo 12x36.
+ * offsetDays 0: trabalha na data de início e folga no dia seguinte.
+ * offsetDays 1: folga na data de início e trabalha no dia seguinte.
+ * A fase não reinicia no dia 1 de cada mês, para não encostar dois plantões na virada.
+ */
+export function isTwelveThirtySixWorkDay(
+  dateKey: string,
+  anchorKey: string,
+  offsetDays = 0,
+): boolean {
   const diff = dateKeyToUtcDayNumber(dateKey) - dateKeyToUtcDayNumber(anchorKey);
-  return ((diff % 2) + 2) % 2 === 0;
+  const worksOnAnchor = ((diff % 2) + 2) % 2 === 0;
+  return ((offsetDays % 2) + 2) % 2 === 0 ? worksOnAnchor : !worksOnAnchor;
 }
 
 /**
@@ -185,13 +195,14 @@ export function twelveThirtySixMonthStats(input: {
   anchorDate: string;
   startTime: string;
   endTime: string;
+  offsetDays?: number;
 }): { shifts: number; workedMinutes: number; ceilingMinutes: number } {
   const total = daysInCalendarMonth(input.year, input.month);
   const span = shiftSpanMinutes(input.startTime, input.endTime);
   let shifts = 0;
   for (let day = 1; day <= total; day += 1) {
     const key = calendarDateKey(input.year, input.month, day);
-    if (isTwelveThirtySixWorkDay(key, input.anchorDate)) shifts += 1;
+    if (isTwelveThirtySixWorkDay(key, input.anchorDate, input.offsetDays ?? 0)) shifts += 1;
   }
   return {
     shifts,
@@ -248,6 +259,8 @@ export const upsertWeeklyScheduleSchema = z
     cycleEndTime: timeHm,
     cycleBreakStart: timeHm,
     cycleBreakEnd: timeHm,
+    /** 0 trabalha na data de início; 1 folga nesse dia e trabalha no seguinte. */
+    cycleOffsetDays: z.coerce.number().int().min(0).max(1).default(0),
   })
   .superRefine((data, ctx) => {
     if (data.pattern === 'TWELVE_THIRTY_SIX') {

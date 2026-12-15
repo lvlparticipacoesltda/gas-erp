@@ -999,8 +999,10 @@ model WorkScheduleWeekly {
   active         Boolean  @default(true)
   /** WEEKLY repete a semana; TWELVE_THIRTY_SIX alterna plantão de 12h e 36h de descanso. */
   pattern          WorkSchedulePattern @default(WEEKLY)
-  /** Primeiro dia de plantão do ciclo 12x36. */
+  /** Data de início da dupla 12x36. Os dois colegas usam a mesma data. */
   cycleAnchorDate  DateTime?           @db.Date
+  /** 0 trabalha nessa data; 1 folga nessa data e trabalha no dia seguinte. */
+  cycleOffsetDays  Int                 @default(0)
   cycleStartTime   String?
   cycleEndTime     String?
   cycleBreakStart  String?

@@ -41,6 +41,7 @@ type WeeklyItem = {
   type: string;
   summary: string;
   cycleAnchorDate?: string | null;
+  cycleOffsetDays?: number;
   cycleStartTime?: string | null;
   cycleEndTime?: string | null;
   cycleBreakStart?: string | null;
@@ -156,6 +157,7 @@ export function WeeklySchedulesPanel({
   const [formStoreId, setFormStoreId] = useState('');
   const [pattern, setPattern] = useState<SchedulePattern>('WEEKLY');
   const [cycleAnchor, setCycleAnchor] = useState(todayKey);
+  const [cycleOffset, setCycleOffset] = useState<0 | 1>(0);
   const [cycleStart, setCycleStart] = useState('07:00');
   const [cycleEnd, setCycleEnd] = useState('19:00');
   const [cycleBreakStart, setCycleBreakStart] = useState('');
@@ -225,6 +227,7 @@ export function WeeklySchedulesPanel({
     setFormStoreId(preferred);
     setPattern('WEEKLY');
     setCycleAnchor(todayKey());
+    setCycleOffset(0);
     setCycleStart('07:00');
     setCycleEnd('19:00');
     setCycleBreakStart('');
@@ -242,6 +245,7 @@ export function WeeklySchedulesPanel({
     setFormStoreId(item.storeId);
     setPattern(item.pattern === 'TWELVE_THIRTY_SIX' ? 'TWELVE_THIRTY_SIX' : 'WEEKLY');
     setCycleAnchor(item.cycleAnchorDate ?? todayKey());
+    setCycleOffset(item.cycleOffsetDays === 1 ? 1 : 0);
     setCycleStart(item.cycleStartTime?.slice(0, 5) || '07:00');
     setCycleEnd(item.cycleEndTime?.slice(0, 5) || '19:00');
     setCycleBreakStart(item.cycleBreakStart?.slice(0, 5) || '');
@@ -303,6 +307,7 @@ export function WeeklySchedulesPanel({
                 active: formActive,
                 pattern,
                 cycleAnchorDate: cycleAnchor,
+                cycleOffsetDays: cycleOffset,
                 cycleStartTime: cycleStart,
                 cycleEndTime: cycleEnd,
                 cycleBreakStart: cycleBreakStart || null,
@@ -440,17 +445,18 @@ export function WeeklySchedulesPanel({
       anchorDate: cycleAnchor,
       startTime: cycleStart,
       endTime: cycleEnd,
+      offsetDays: cycleOffset,
     });
     const totalDays = daysInCalendarMonth(applyYear, applyMonth);
     const sample: string[] = [];
     for (let day = 1; day <= totalDays && sample.length < 8; day += 1) {
       const key = calendarDateKey(applyYear, applyMonth, day);
-      if (isTwelveThirtySixWorkDay(key, cycleAnchor)) {
+      if (isTwelveThirtySixWorkDay(key, cycleAnchor, cycleOffset)) {
         sample.push(key.slice(8));
       }
     }
     return { invalid: false as const, span, stats, sample };
-  }, [applyMonth, applyYear, cycleAnchor, cycleEnd, cycleStart, pattern]);
+  }, [applyMonth, applyYear, cycleAnchor, cycleEnd, cycleOffset, cycleStart, pattern]);
 
   const weekTotal = useMemo(
     () =>
@@ -620,7 +626,7 @@ export function WeeklySchedulesPanel({
                 />
                 <span className="font-medium text-slate-900">12x36</span>
                 <p className="mt-1 text-xs text-slate-500">
-                  12 horas de plantão e 36 de descanso, dia sim dia não. O colega do par começa no dia seguinte.
+                  12 horas de plantão e 36 de descanso. A dupla usa a mesma data: um trabalha, o outro entra no dia seguinte.
                 </p>
               </label>
             </div>
@@ -634,9 +640,50 @@ export function WeeklySchedulesPanel({
 
           {pattern === 'TWELVE_THIRTY_SIX' ? (
             <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+              <div>
+                <Label>Na data de início, este funcionário</Label>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  <label
+                    className={cn(
+                      'cursor-pointer rounded-lg border px-3 py-2 text-sm',
+                      cycleOffset === 0 ? 'border-brand-500 bg-brand-50' : 'border-slate-200',
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      className="mr-2"
+                      checked={cycleOffset === 0}
+                      disabled={!canEdit}
+                      onChange={() => setCycleOffset(0)}
+                    />
+                    <span className="font-medium">Trabalha</span>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Entra na data escolhida e folga no dia seguinte.
+                    </p>
+                  </label>
+                  <label
+                    className={cn(
+                      'cursor-pointer rounded-lg border px-3 py-2 text-sm',
+                      cycleOffset === 1 ? 'border-brand-500 bg-brand-50' : 'border-slate-200',
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      className="mr-2"
+                      checked={cycleOffset === 1}
+                      disabled={!canEdit}
+                      onChange={() => setCycleOffset(1)}
+                    />
+                    <span className="font-medium">Folga e entra no dia seguinte</span>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Cobre a folga de quem trabalha na data de início.
+                    </p>
+                  </label>
+                </div>
+              </div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <div>
-                  <Label>Primeiro plantão</Label>
+                  <Label>Data de início da dupla</Label>
                   <Input
                     type="date"
                     value={cycleAnchor}
@@ -682,9 +729,9 @@ export function WeeklySchedulesPanel({
                 </div>
               </div>
               <p className="text-xs text-slate-500">
-                A saída precisa fechar 12 horas depois da entrada (07:00–19:00 ou 19:00–07:00).
-                O intervalo é opcional. A 12x36 segue por acordo coletivo; se a média do mês passar
-                do limite, as horas acima entram como compensação ou extra.
+                Use a mesma data nos dois funcionários. Um marca Trabalha e o outro marca Folga.
+                A alternância segue no mês seguinte: quem trabalhou no dia 31 folga no dia 1.
+                A saída precisa fechar 12 horas depois da entrada. O intervalo é opcional.
               </p>
               {cyclePreview?.invalid ? (
                 <Alert>

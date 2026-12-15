@@ -828,13 +828,17 @@ export class SchedulesService {
     cycleAnchorDate: Date | null;
     cycleStartTime: string | null;
     cycleEndTime: string | null;
+    cycleOffsetDays: number;
   }): string {
     const start = weekly.cycleStartTime?.slice(0, 5) ?? '—';
     const end = weekly.cycleEndTime?.slice(0, 5) ?? '—';
     const anchor = weekly.cycleAnchorDate
       ? formatDateOnly(weekly.cycleAnchorDate).split('-').reverse().join('/')
       : 'sem início';
-    return `12x36 · ${start}–${end} · plantões a partir de ${anchor}`;
+    const phase = weekly.cycleOffsetDays % 2 === 0
+      ? 'trabalha na data de início'
+      : 'entra no dia seguinte';
+    return `12x36 · ${start}–${end} · dupla em ${anchor} · ${phase}`;
   }
 
   private formatWeeklySummary(
@@ -886,6 +890,7 @@ export class SchedulesService {
     active: boolean;
     pattern: WorkSchedulePattern;
     cycleAnchorDate: Date | null;
+    cycleOffsetDays: number;
     cycleStartTime: string | null;
     cycleEndTime: string | null;
     cycleBreakStart: string | null;
@@ -920,6 +925,7 @@ export class SchedulesService {
       cycleAnchorDate: weekly.cycleAnchorDate
         ? formatDateOnly(weekly.cycleAnchorDate)
         : null,
+      cycleOffsetDays: weekly.cycleOffsetDays,
       cycleStartTime: weekly.cycleStartTime,
       cycleEndTime: weekly.cycleEndTime,
       cycleBreakStart: weekly.cycleBreakStart,
@@ -1053,6 +1059,7 @@ export class SchedulesService {
       ? {
           pattern: WorkSchedulePattern.TWELVE_THIRTY_SIX,
           cycleAnchorDate: parseDateOnly(data.cycleAnchorDate!),
+          cycleOffsetDays: data.cycleOffsetDays,
           cycleStartTime: data.cycleStartTime ?? null,
           cycleEndTime: data.cycleEndTime ?? null,
           cycleBreakStart: data.cycleBreakStart ?? null,
@@ -1061,6 +1068,7 @@ export class SchedulesService {
       : {
           pattern: WorkSchedulePattern.WEEKLY,
           cycleAnchorDate: null,
+          cycleOffsetDays: 0,
           cycleStartTime: null,
           cycleEndTime: null,
           cycleBreakStart: null,
@@ -1210,6 +1218,7 @@ export class SchedulesService {
     userId: string,
     weekly: {
       cycleAnchorDate: Date | null;
+      cycleOffsetDays: number;
       cycleStartTime: string | null;
       cycleEndTime: string | null;
       cycleBreakStart: string | null;
@@ -1249,7 +1258,7 @@ export class SchedulesService {
         skipped += 1;
         continue;
       }
-      const work = isTwelveThirtySixWorkDay(key, anchor);
+      const work = isTwelveThirtySixWorkDay(key, anchor, weekly.cycleOffsetDays);
       await this.prisma.workScheduleEntry.create({
         data: {
           organizationId: user.organizationId,
