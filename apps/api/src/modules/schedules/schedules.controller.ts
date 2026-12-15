@@ -121,6 +121,11 @@ export class SchedulesController {
     return this.schedules.upsertTimeClockDay(user, body);
   }
 
+  @Put('time-clock/day-extras')
+  upsertDayExtras(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    return this.schedules.upsertTimeClockExtras(user, body);
+  }
+
   @Get('time-clock/justifications')
   listJustifications(
     @CurrentUser() user: AuthUser,

@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { TimeClockDayStatus } from '@gas-erp/shared';
 import { formatCnpj } from '@/lib/utils';
+
+export const TIME_CLOCK_CARD_WIDTH = 980;
 
 export type PunchSlotKey = 'ent1' | 'sai1' | 'ent2' | 'sai2';
 
@@ -38,6 +40,9 @@ export type TimeClockCard = {
     ent2: string | null;
     sai2: string | null;
     hasPhotos?: boolean;
+    extraDiurnaMinutes?: number;
+    extraNoturnaMinutes?: number;
+    bancoMinutes?: number;
     status: TimeClockDayStatus;
     statusLabel: string;
     justifications?: Array<{
@@ -71,6 +76,20 @@ export type DayPunchSlots = {
 
 const SLOT_KEYS: PunchSlotKey[] = ['ent1', 'sai1', 'ent2', 'sai2'];
 
+const EXTRA_COLUMNS: Array<{
+  key: 'extraDiurna' | 'extraNoturna' | 'banco';
+  label: string;
+  title: string;
+}> = [
+  { key: 'extraDiurna', label: 'HE DIUR.', title: 'Hora extra diurna, lançada à mão' },
+  { key: 'extraNoturna', label: 'HE NOT.', title: 'Hora extra noturna, lançada à mão' },
+  {
+    key: 'banco',
+    label: 'BANCO',
+    title: 'Horas batidas menos a carga do dia. Se a jornada fecha, o saldo fica zerado.',
+  },
+];
+
 const DAY_COLUMNS: Array<{
   key: string;
   label: string;
@@ -91,6 +110,37 @@ export function punchDisplayToHm(value?: string | null): string | null {
   const match = value.replace(/\(M\)/gi, '').trim().match(/^(\d{1,2}):(\d{2})/);
   if (!match) return null;
   return `${match[1].padStart(2, '0')}:${match[2]}`;
+}
+
+export function formatDurationHm(totalMinutes?: number | null): string {
+  const mins = Math.max(0, Math.round(totalMinutes ?? 0));
+  if (mins <= 0) return '';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** Saldo HH:mm. Negativo leva o sinal. Zero fica vazio. */
+export function formatSignedDurationHm(totalMinutes?: number | null): string {
+  const mins = Math.round(totalMinutes ?? 0);
+  if (mins === 0) return '';
+  const sign = mins < 0 ? '-' : '';
+  const abs = Math.abs(mins);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return `${sign}${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** Aceita HH:mm. Vazio vira zero. */
+export function parseDurationHm(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return 0;
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return null;
+  return hour * 60 + minute;
 }
 
 export function dayToPunchSlots(day: TimeClockCard['days'][number]): DayPunchSlots {
@@ -273,6 +323,104 @@ function EditablePunchCell({
   );
 }
 
+function EditableDurationCell({
+  minutes,
+  editable,
+  busy,
+  style,
+  onSave,
+}: {
+  minutes: number;
+  editable: boolean;
+  busy: boolean;
+  style: CSSProperties;
+  onSave: (minutes: number) => Promise<void> | void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [invalid, setInvalid] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const savingRef = useRef(false);
+  const display = formatDurationHm(minutes) || '—';
+
+  useEffect(() => {
+    if (editing) inputRef.current?.focus();
+  }, [editing]);
+
+  function startEdit() {
+    if (!editable || busy) return;
+    setDraft(formatDurationHm(minutes));
+    setInvalid(false);
+    setEditing(true);
+  }
+
+  async function commit() {
+    if (savingRef.current) return;
+    const next = parseDurationHm(draft);
+    if (next == null) {
+      setInvalid(true);
+      return;
+    }
+    if (next === minutes) {
+      setEditing(false);
+      return;
+    }
+    savingRef.current = true;
+    try {
+      await onSave(next);
+      setEditing(false);
+    } finally {
+      savingRef.current = false;
+    }
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void commit();
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setEditing(false);
+    }
+  }
+
+  if (editing) {
+    return (
+      <td style={{ ...style, padding: 1, background: '#fff' }}>
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="numeric"
+          placeholder="00:00"
+          value={draft}
+          disabled={busy}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setInvalid(false);
+          }}
+          onBlur={() => void commit()}
+          onKeyDown={onKeyDown}
+          style={{
+            width: '100%',
+            border: `1px solid ${invalid ? '#dc2626' : '#f59e0b'}`,
+            borderRadius: 3,
+            padding: '1px 2px',
+            fontSize: 9,
+            textAlign: 'center',
+          }}
+        />
+      </td>
+    );
+  }
+
+  return (
+    <td style={style} onClick={startEdit} title={editable ? 'Clique e informe HH:mm' : undefined}>
+      {display}
+    </td>
+  );
+}
+
 export function TimeClockCardView({
   card,
   year,
@@ -281,6 +429,7 @@ export function TimeClockCardView({
   editable = false,
   savingKey = null,
   onPunchEdit,
+  onExtrasEdit,
   onViewPhotos,
   showStatusColumn,
   onAddJustification,
@@ -289,7 +438,7 @@ export function TimeClockCardView({
   year: number;
   month: number;
   className?: string;
-  /** Quando true, ENT/SAÍ do dia são editáveis (não usar no PDF). */
+  /** Quando true, ENT/SAÍ e as horas extras são editáveis (não usar no PDF). */
   editable?: boolean;
   savingKey?: string | null;
   onPunchEdit?: (args: {
@@ -297,6 +446,11 @@ export function TimeClockCardView({
     slot: PunchSlotKey;
     value: string | null;
     slots: DayPunchSlots;
+  }) => Promise<void> | void;
+  onExtrasEdit?: (args: {
+    date: string;
+    extraDiurnaMinutes: number;
+    extraNoturnaMinutes: number;
   }) => Promise<void> | void;
   /** Botão de fotos à direita (só na tela web; omitir no PDF). */
   onViewPhotos?: (date: string) => void;
@@ -307,6 +461,18 @@ export function TimeClockCardView({
   const showPhotosCol = Boolean(onViewPhotos);
   const showStatus = Boolean(showStatusColumn);
   const { header, horarioTrabalho, days } = card;
+  const monthTotals = useMemo(
+    () =>
+      days.reduce(
+        (sum, day) => ({
+          extraDiurna: sum.extraDiurna + (day.extraDiurnaMinutes ?? 0),
+          extraNoturna: sum.extraNoturna + (day.extraNoturnaMinutes ?? 0),
+          banco: sum.banco + (day.bancoMinutes ?? 0),
+        }),
+        { extraDiurna: 0, extraNoturna: 0, banco: 0 },
+      ),
+    [days],
+  );
   const cnpj = formatCnpj(header.cnpj) || '—';
   const weekCols = horarioTrabalho.length + 1;
   const hasTrailingCols = showPhotosCol || Boolean(onAddJustification);
@@ -316,7 +482,7 @@ export function TimeClockCardView({
       className={className}
       data-time-clock-card={header.userId}
       style={{
-        width: 820,
+        width: TIME_CLOCK_CARD_WIDTH,
         maxWidth: '100%',
         background: '#fff',
         color: '#111',
@@ -433,6 +599,9 @@ export function TimeClockCardView({
           {DAY_COLUMNS.map((col) => (
             <col key={col.key} style={col.width ? { width: col.width } : undefined} />
           ))}
+          {EXTRA_COLUMNS.map((col) => (
+            <col key={col.key} style={{ width: 52 }} />
+          ))}
           {showPhotosCol ? <col /> : null}
           {onAddJustification ? <col /> : null}
         </colgroup>
@@ -443,13 +612,25 @@ export function TimeClockCardView({
                 ST
               </th>
             ) : null}
-            {DAY_COLUMNS.map((col, idx) => (
+            {DAY_COLUMNS.map((col) => (
               <th
                 key={col.key}
                 style={cellStyle({
                   header: true,
                   center: col.align !== 'left',
-                  lastCol: !hasTrailingCols && idx === DAY_COLUMNS.length - 1,
+                })}
+              >
+                {col.label}
+              </th>
+            ))}
+            {EXTRA_COLUMNS.map((col, idx) => (
+              <th
+                key={col.key}
+                title={col.title}
+                style={cellStyle({
+                  header: true,
+                  center: true,
+                  lastCol: !hasTrailingCols && idx === EXTRA_COLUMNS.length - 1,
                 })}
               >
                 {col.label}
@@ -482,7 +663,7 @@ export function TimeClockCardView({
               { key: 'ent2', value: day.ent2 ?? '—' },
               { key: 'sai2', value: day.sai2 ?? '—' },
             ];
-            const lastPunchCol = !hasTrailingCols;
+            const lastPunchCol = false;
             const tone = STATUS_TONE[day.status] ?? STATUS_TONE.DAY_OFF;
             const justification = day.justifications?.[0] ?? null;
             // Dia sem nenhuma batida e coberto por justificativa: o rótulo ocupa
@@ -551,6 +732,49 @@ export function TimeClockCardView({
                   />
                   ))
                 )}
+                <EditableDurationCell
+                  minutes={day.extraDiurnaMinutes ?? 0}
+                  editable={editable}
+                  busy={savingKey === `${day.date}:extraDiurna` || savingKey === day.date}
+                  style={cellStyle({ center: true, nowrap: true, lastRow, editable })}
+                  onSave={async (extraDiurnaMinutes) => {
+                    if (!onExtrasEdit) return;
+                    await onExtrasEdit({
+                      date: day.date,
+                      extraDiurnaMinutes,
+                      extraNoturnaMinutes: day.extraNoturnaMinutes ?? 0,
+                    });
+                  }}
+                />
+                <EditableDurationCell
+                  minutes={day.extraNoturnaMinutes ?? 0}
+                  editable={editable}
+                  busy={savingKey === `${day.date}:extraNoturna` || savingKey === day.date}
+                  style={cellStyle({ center: true, nowrap: true, lastRow, editable })}
+                  onSave={async (extraNoturnaMinutes) => {
+                    if (!onExtrasEdit) return;
+                    await onExtrasEdit({
+                      date: day.date,
+                      extraDiurnaMinutes: day.extraDiurnaMinutes ?? 0,
+                      extraNoturnaMinutes,
+                    });
+                  }}
+                />
+                <td
+                  style={{
+                    ...cellStyle({
+                      center: true,
+                      nowrap: true,
+                      lastRow,
+                      lastCol: !hasTrailingCols,
+                    }),
+                    color: (day.bancoMinutes ?? 0) < 0 ? '#991b1b' : undefined,
+                    fontWeight: (day.bancoMinutes ?? 0) < 0 ? 700 : undefined,
+                  }}
+                  title="Diferença entre as horas batidas e a carga prevista do dia"
+                >
+                  {formatSignedDurationHm(day.bancoMinutes) || '—'}
+                </td>
                 {showPhotosCol ? (
                   <td
                     style={cellStyle({
@@ -617,9 +841,19 @@ export function TimeClockCardView({
           fontSize: 9,
         }}
       >
+        <div style={{ marginBottom: 4, fontWeight: 700 }}>
+          Totais do mês — HE diurna {formatDurationHm(monthTotals.extraDiurna) || '00:00'}
+          {' · '}
+          HE noturna {formatDurationHm(monthTotals.extraNoturna) || '00:00'}
+          {' · '}
+          Banco{' '}
+          <span style={{ color: monthTotals.banco < 0 ? '#991b1b' : undefined }}>
+            {formatSignedDurationHm(monthTotals.banco) || '00:00'}
+          </span>
+        </div>
         <div style={{ color: '#444' }}>
-          (M) = App móvel
-          {editable ? ' · Clique nos horários para editar' : ''}
+          (M) = App móvel. O banco é a diferença para a carga do dia: se a jornada fecha, o saldo zera. A hora extra diurna e a noturna são lançadas à mão
+          {editable ? ', em HH:mm' : ''}.
         </div>
       </div>
     </div>

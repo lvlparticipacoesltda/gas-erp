@@ -77,6 +77,91 @@ export function formatMinutesCommaOrNull(totalMinutes: number): string | null {
   return formatMinutesComma(totalMinutes);
 }
 
+/** Duração HH:mm. Zero vira null para a célula ficar vazia. */
+export function formatDurationHm(totalMinutes: number): string | null {
+  const mins = Math.round(totalMinutes);
+  if (mins <= 0) return null;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/**
+ * Saldo do banco no dia: horas batidas menos a carga prevista.
+ * Se a jornada do dia fecha, o saldo é zero — entrar mais tarde e sair mais tarde
+ * se compensam, e o mesmo vale para chegar mais cedo e sair mais cedo.
+ * O intervalo previsto sai dos dois lados. Se o intervalo foi batido, vale o intervalo real.
+ */
+export function hourBankMinutes(input: {
+  scheduledStartHm?: string | null;
+  scheduledEndHm?: string | null;
+  scheduledBreakStartHm?: string | null;
+  scheduledBreakEndHm?: string | null;
+  ent1Hm?: string | null;
+  sai1Hm?: string | null;
+  ent2Hm?: string | null;
+  sai2Hm?: string | null;
+}): number {
+  const start = parseHmToMinutes(input.scheduledStartHm);
+  const end = parseHmToMinutes(input.scheduledEndHm);
+  if (start == null || end == null) return 0;
+  const overnight = end <= start;
+
+  const place = (hm?: string | null): number | null => {
+    const minute = parseHmToMinutes(hm);
+    if (minute == null) return null;
+    return overnight && minute < start ? minute + 24 * 60 : minute;
+  };
+
+  const startMin = start;
+  const endMin = place(input.scheduledEndHm);
+  if (endMin == null || endMin <= startMin) return 0;
+  const breakStart = place(input.scheduledBreakStartHm);
+  const breakEnd = place(input.scheduledBreakEndHm);
+  const scheduledBreak =
+    breakStart != null && breakEnd != null && breakEnd > breakStart ? breakEnd - breakStart : 0;
+  const scheduledWork = endMin - startMin - scheduledBreak;
+  if (scheduledWork <= 0) return 0;
+
+  const ent1 = place(input.ent1Hm);
+  const sai1 = place(input.sai1Hm);
+  const ent2 = place(input.ent2Hm);
+  const sai2 = place(input.sai2Hm);
+  if (ent1 != null && sai1 == null && sai2 == null) return 0;
+  if (ent2 != null && sai2 == null) return 0;
+
+  let worked = 0;
+  let stretches = 0;
+  if (ent1 != null && sai1 != null && sai1 > ent1) {
+    worked += sai1 - ent1;
+    stretches += 1;
+  }
+  if (ent2 != null && sai2 != null && sai2 > ent2) {
+    worked += sai2 - ent2;
+    stretches += 1;
+  }
+  if (stretches === 0 && ent1 != null && sai2 != null && sai2 > ent1) {
+    worked = sai2 - ent1;
+    stretches = 1;
+  }
+  if (stretches === 0) return 0;
+
+  if (stretches === 1 && scheduledBreak > 0 && breakStart != null && breakEnd != null) {
+    const stretchStart = ent1 ?? ent2;
+    const stretchEnd = sai2 != null && (sai1 == null || sai2 > sai1) ? sai2 : sai1;
+    if (
+      stretchStart != null
+      && stretchEnd != null
+      && breakStart >= stretchStart
+      && breakEnd <= stretchEnd
+    ) {
+      worked -= scheduledBreak;
+    }
+  }
+
+  return worked - scheduledWork;
+}
+
 export function intervalDuration(interval: MinuteInterval): number {
   return Math.max(0, interval.end - interval.start);
 }

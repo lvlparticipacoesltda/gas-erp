@@ -14,6 +14,7 @@ import { PageLoader } from '@/components/brand-loader';
 import { cn } from '@/lib/utils';
 import {
   TimeClockCardView,
+  TIME_CLOCK_CARD_WIDTH,
   type DayPunchSlots,
   type PunchSlotKey,
   type TimeClockCard,
@@ -57,7 +58,7 @@ async function renderCardToCanvas(
   host.style.position = 'fixed';
   host.style.left = '-10000px';
   host.style.top = '0';
-  host.style.width = '820px';
+  host.style.width = `${TIME_CLOCK_CARD_WIDTH}px`;
   host.style.background = '#fff';
   host.style.zIndex = '-1';
   document.body.appendChild(host);
@@ -76,8 +77,8 @@ async function renderCardToCanvas(
       scale: 2,
       backgroundColor: '#ffffff',
       useCORS: true,
-      width: 820,
-      windowWidth: 820,
+      width: TIME_CLOCK_CARD_WIDTH,
+      windowWidth: TIME_CLOCK_CARD_WIDTH,
     });
   } finally {
     root.unmount();
@@ -283,6 +284,48 @@ export function TimeClockLogPanel({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao salvar batida');
       throw err;
+    } finally {
+      setSavingKey(null);
+    }
+  }
+
+  async function saveDayExtras(
+    targetUserId: string,
+    date: string,
+    extraDiurnaMinutes: number,
+    extraNoturnaMinutes: number,
+  ) {
+    if (!storeId || !canEdit) return;
+    setSavingKey(`${date}:extra`);
+    setError(null);
+    try {
+      const res = await api<{ card: TimeClockCard | null }>(
+        '/time-clock/day-extras',
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            storeId,
+            userId: targetUserId,
+            date,
+            extraDiurnaMinutes,
+            extraNoturnaMinutes,
+          }),
+        },
+        getToken(),
+      );
+      if (res.card) {
+        setData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            cards: prev.cards.map((c) =>
+              c.header.userId === targetUserId ? res.card! : c,
+            ),
+          };
+        });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao gravar hora extra');
     } finally {
       setSavingKey(null);
     }
@@ -510,6 +553,17 @@ export function TimeClockLogPanel({
                     canEdit
                       ? ({ date, slot, slots }) =>
                           saveDayPunches(currentCard.header.userId, date, slot, slots)
+                      : undefined
+                  }
+                  onExtrasEdit={
+                    canEdit
+                      ? ({ date, extraDiurnaMinutes, extraNoturnaMinutes }) =>
+                          saveDayExtras(
+                            currentCard.header.userId,
+                            date,
+                            extraDiurnaMinutes,
+                            extraNoturnaMinutes,
+                          )
                       : undefined
                   }
                   onViewPhotos={(date) =>

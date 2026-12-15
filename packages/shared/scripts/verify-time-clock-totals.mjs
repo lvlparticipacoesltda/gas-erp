@@ -3,6 +3,7 @@ import {
   computeTimeClockDayTotals,
   formatMinutesComma,
   formatMinutesCommaOrNull,
+  hourBankMinutes,
   intervalsFromSlots,
   makeInterval,
   nightOverlapMinutes,
@@ -172,6 +173,116 @@ assert('night overlap 22:00-22:30 = 30', nightBit === 30);
   assert('banco dia2 30', days[1].bancoTotalMinutes === 30);
   assert('saldo acumula 90', saldos[1] === 90);
 }
+
+assert(
+  'sair depois credita',
+  hourBankMinutes({
+    scheduledStartHm: '07:30',
+    scheduledEndHm: '16:00',
+    ent1Hm: '07:30',
+    sai1Hm: '16:40',
+  }) === 40,
+);
+assert(
+  'sair mais cedo desconta',
+  hourBankMinutes({
+    scheduledStartHm: '07:30',
+    scheduledEndHm: '16:00',
+    ent1Hm: '07:30',
+    sai1Hm: '15:50',
+  }) === -10,
+);
+assert(
+  'entrar mais tarde desconta se não compensar',
+  hourBankMinutes({
+    scheduledStartHm: '07:30',
+    scheduledEndHm: '16:00',
+    ent1Hm: '08:00',
+    sai1Hm: '16:00',
+  }) === -30,
+);
+assert(
+  'atraso compensado na saída zera o banco',
+  hourBankMinutes({
+    scheduledStartHm: '07:30',
+    scheduledEndHm: '16:00',
+    ent1Hm: '08:00',
+    sai1Hm: '16:30',
+  }) === 0,
+);
+assert(
+  'entrada adiantada compensada na saída zera o banco',
+  hourBankMinutes({
+    scheduledStartHm: '07:30',
+    scheduledEndHm: '16:00',
+    ent1Hm: '07:00',
+    sai1Hm: '15:30',
+  }) === 0,
+);
+assert(
+  'chegar cedo e sair no horário credita',
+  hourBankMinutes({
+    scheduledStartHm: '07:30',
+    scheduledEndHm: '16:00',
+    ent1Hm: '07:00',
+    sai1Hm: '16:00',
+  }) === 30,
+);
+assert(
+  'intervalo batido diferente desconta o que passou da carga',
+  hourBankMinutes({
+    scheduledStartHm: '07:30',
+    scheduledEndHm: '16:00',
+    scheduledBreakStartHm: '12:00',
+    scheduledBreakEndHm: '13:00',
+    ent1Hm: '07:30',
+    sai1Hm: '12:00',
+    ent2Hm: '14:00',
+    sai2Hm: '16:00',
+  }) === -60,
+);
+assert(
+  'sem bater o intervalo, a pausa prevista não vira crédito',
+  hourBankMinutes({
+    scheduledStartHm: '07:30',
+    scheduledEndHm: '16:00',
+    scheduledBreakStartHm: '12:00',
+    scheduledBreakEndHm: '13:00',
+    ent1Hm: '07:30',
+    sai1Hm: '16:00',
+  }) === 0,
+);
+assert(
+  'jornada com intervalo cumprida zera',
+  hourBankMinutes({
+    scheduledStartHm: '07:30',
+    scheduledEndHm: '16:00',
+    scheduledBreakStartHm: '12:00',
+    scheduledBreakEndHm: '13:00',
+    ent1Hm: '08:00',
+    sai1Hm: '12:00',
+    ent2Hm: '13:00',
+    sai2Hm: '16:30',
+  }) === 0,
+);
+assert(
+  'plantão que vira o dia: sair depois credita',
+  hourBankMinutes({
+    scheduledStartHm: '19:00',
+    scheduledEndHm: '07:00',
+    ent1Hm: '19:00',
+    sai1Hm: '07:30',
+  }) === 30,
+);
+assert(
+  'plantão que vira o dia: atraso compensado zera',
+  hourBankMinutes({
+    scheduledStartHm: '19:00',
+    scheduledEndHm: '07:00',
+    ent1Hm: '19:20',
+    sai1Hm: '07:20',
+  }) === 0,
+);
 
 if (process.exitCode) {
   console.error('time-clock-totals verification failed');

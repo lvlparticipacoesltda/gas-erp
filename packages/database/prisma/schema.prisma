@@ -175,6 +175,7 @@ model Organization {
   expenses            Expense[]
   vasilhameLoans      VasilhameLoan[]
   timeClockJustifications TimeClockJustification[]
+  timeClockDayExtras      TimeClockDayExtra[]
 }
 
 model Store {
@@ -223,6 +224,7 @@ model Store {
   expenses            Expense[]
   vasilhameLoans      VasilhameLoan[]
   timeClockJustifications TimeClockJustification[]
+  timeClockDayExtras      TimeClockDayExtra[]
 
   @@unique([organizationId, code])
   @@index([organizationId])
@@ -301,6 +303,8 @@ model User {
   vasilhameLoansUpdated VasilhameLoan[]   @relation("VasilhameLoanUpdatedBy")
   timeClockJustifications TimeClockJustification[] @relation("TimeClockJustificationUser")
   timeClockJustificationsCreated TimeClockJustification[] @relation("TimeClockJustificationCreatedBy")
+  timeClockDayExtras TimeClockDayExtra[] @relation("TimeClockDayExtraUser")
+  timeClockDayExtrasUpdated TimeClockDayExtra[] @relation("TimeClockDayExtraUpdatedBy")
 
   @@unique([organizationId, email])
   @@index([organizationId])
@@ -1220,4 +1224,29 @@ model TimeClockJustification {
   @@index([userId, startAt])
   @@index([storeId, startAt])
   @@index([organizationId, startAt])
+}
+
+/**
+ * Hora extra diurna e noturna lançadas à mão no cartão de ponto.
+ * O banco de horas não é gravado: na leitura, compara as horas batidas com a carga do dia.
+ */
+model TimeClockDayExtra {
+  id                  String   @id @default(cuid())
+  organizationId      String
+  storeId             String
+  userId              String
+  date                DateTime @db.Date
+  extraDiurnaMinutes  Int      @default(0)
+  extraNoturnaMinutes Int      @default(0)
+  updatedById         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  store        Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user         User         @relation("TimeClockDayExtraUser", fields: [userId], references: [id], onDelete: Cascade)
+  updatedBy    User?        @relation("TimeClockDayExtraUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, userId, date])
+  @@index([storeId, date])
 }

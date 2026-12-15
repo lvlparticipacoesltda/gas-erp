@@ -526,3 +526,13 @@ export const upsertTimeClockDaySchema = z.object({
   sai2: optionalHmOrNull,
 });
 export type UpsertTimeClockDayInput = z.infer<typeof upsertTimeClockDaySchema>;
+
+/** Hora extra lançada à mão no cartão. O banco de horas não entra aqui. */
+export const upsertTimeClockExtrasSchema = z.object({
+  storeId: z.string().min(1),
+  userId: z.string().min(1),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida (YYYY-MM-DD)'),
+  extraDiurnaMinutes: z.number().int().min(0).max(23 * 60 + 59),
+  extraNoturnaMinutes: z.number().int().min(0).max(23 * 60 + 59),
+});
+export type UpsertTimeClockExtrasInput = z.infer<typeof upsertTimeClockExtrasSchema>;

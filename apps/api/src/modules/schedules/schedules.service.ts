@@ -29,6 +29,7 @@ import {
   getBusinessDayBounds,
   haversineDistanceMeters,
   isTimeClockDayComplete,
+  hourBankMinutes,
   isNonWorkingScheduleDay,
   isTwelveThirtySixWorkDay,
   shiftSpanMinutes,
@@ -52,6 +53,7 @@ import {
   todayDateKey,
   upsertScheduleDaySchema,
   upsertTimeClockDaySchema,
+  upsertTimeClockExtrasSchema,
   upsertWeeklyScheduleSchema,
   weeklyScheduleListQuerySchema,
   applyWeeklyScheduleSchema,
@@ -1968,7 +1970,7 @@ export class SchedulesService {
     punchTo.setUTCDate(punchTo.getUTCDate() + 1);
     const dim = daysInMonth(params.year, params.month);
 
-    const [entries, punches, punchesWithPhoto, justifications] = await Promise.all([
+    const [entries, punches, punchesWithPhoto, justifications, dayExtras] = await Promise.all([
       this.prisma.workScheduleEntry.findMany({
         where: {
           organizationId: user.organizationId,
@@ -2026,6 +2028,19 @@ export class SchedulesService {
           fileName: true,
         },
       }),
+      this.prisma.timeClockDayExtra.findMany({
+        where: {
+          organizationId: user.organizationId,
+          userId: { in: userIds },
+          date: { gte: start, lt: end },
+        },
+        select: {
+          userId: true,
+          date: true,
+          extraDiurnaMinutes: true,
+          extraNoturnaMinutes: true,
+        },
+      }),
     ]);
 
     const justificationsByUser = new Map<string, typeof justifications>();
@@ -2033,6 +2048,11 @@ export class SchedulesService {
       const list = justificationsByUser.get(item.userId) ?? [];
       list.push(item);
       justificationsByUser.set(item.userId, list);
+    }
+
+    const extrasByKey = new Map<string, (typeof dayExtras)[number]>();
+    for (const extra of dayExtras) {
+      extrasByKey.set(`${extra.userId}|${formatDateOnly(extra.date)}`, extra);
     }
 
     const scheduleByKey = new Map<string, (typeof entries)[number]>();
@@ -2050,8 +2070,6 @@ export class SchedulesService {
     >();
     for (const punch of punches) {
       const dateKey = brazilDateKey(punch.punchedAt);
-      const [y, m] = dateKey.split('-').map(Number);
-      if (y !== params.year || m !== params.month) continue;
       const key = `${punch.userId}|${dateKey}`;
       const list = punchesByKey.get(key) ?? [];
       list.push({ type: punch.type, punchedAt: punch.punchedAt, source: punch.source });
@@ -2122,6 +2140,40 @@ export class SchedulesService {
 
           const clockIn = slots.ent1;
           const clockOut = slots.sai2 ?? slots.sai1;
+          const workingDay = schedule != null && !isNonWorkingScheduleDay(schedule.dayType);
+          const scheduledStartHm = workingDay ? sliceHm(schedule.startTime) : null;
+          const scheduledEndHm = workingDay ? sliceHm(schedule.endTime) : null;
+          let sai1Hm = slots.sai1 ? brazilTimeHm(slots.sai1) : null;
+          let sai2Hm = slots.sai2 ? brazilTimeHm(slots.sai2) : null;
+          const startMin = parseHmToMinutes(scheduledStartHm);
+          const endMin = parseHmToMinutes(scheduledEndHm);
+          if (startMin != null && endMin != null && endMin <= startMin) {
+            const [yy, mm, dd] = date.split('-').map(Number);
+            const nextDate = new Date(Date.UTC(yy, mm - 1, dd + 1)).toISOString().slice(0, 10);
+            const morningOut = (punchesByKey.get(`${collab.id}|${nextDate}`) ?? [])
+              .filter((punch) => punch.type === TimeClockPunchType.CLOCK_OUT)
+              .map((punch) => brazilTimeHm(punch.punchedAt))
+              .filter((hm) => {
+                const mins = parseHmToMinutes(hm);
+                return mins != null && mins <= endMin + 3 * 60;
+              })
+              .sort()[0];
+            if (morningOut) {
+              if (!sai1Hm) sai1Hm = morningOut;
+              else if (!sai2Hm) sai2Hm = morningOut;
+            }
+          }
+          const bancoMinutes = hourBankMinutes({
+            scheduledStartHm,
+            scheduledEndHm,
+            scheduledBreakStartHm: workingDay ? sliceHm(schedule.breakStart) : null,
+            scheduledBreakEndHm: workingDay ? sliceHm(schedule.breakEnd) : null,
+            ent1Hm: slots.ent1 ? brazilTimeHm(slots.ent1) : null,
+            sai1Hm,
+            ent2Hm: slots.ent2 ? brazilTimeHm(slots.ent2) : null,
+            sai2Hm,
+          });
+          const extra = extrasByKey.get(key);
           const rawStatus = resolveDayStatus({
             dayType: schedule?.dayType ?? null,
             startTime: schedule?.startTime ?? null,
@@ -2145,6 +2197,9 @@ export class SchedulesService {
             ent2: formatPunchHm(slots.ent2, slots.sourceEnt2),
             sai2: formatPunchHm(slots.sai2, slots.sourceSai2),
             hasPhotos: photosByKey.has(key),
+            extraDiurnaMinutes: extra?.extraDiurnaMinutes ?? 0,
+            extraNoturnaMinutes: extra?.extraNoturnaMinutes ?? 0,
+            bancoMinutes,
             justifications: dayJustifications.map(({ item }) => ({
               id: item.id,
               type: item.type,
@@ -2280,6 +2335,64 @@ export class SchedulesService {
     const card = cardsResult.cards[0] ?? null;
     const day = card?.days.find((d) => d.date === data.date) ?? null;
     return { card, day };
+  }
+
+  /** Grava hora extra diurna e noturna lançadas à mão. O banco de horas continua calculado. */
+  async upsertTimeClockExtras(user: AuthUser, input: unknown) {
+    this.assertCanManage(user);
+    const data = upsertTimeClockExtrasSchema.parse(input);
+    assertStoreAccess(user, data.storeId);
+
+    const collaborators = await this.listCollaborators(user, data.storeId, 'all');
+    if (!collaborators.some((c) => c.id === data.userId)) {
+      throw new NotFoundException('Colaborador não encontrado nesta unidade');
+    }
+
+    const date = parseDateOnly(data.date);
+    if (data.extraDiurnaMinutes === 0 && data.extraNoturnaMinutes === 0) {
+      await this.prisma.timeClockDayExtra.deleteMany({
+        where: {
+          organizationId: user.organizationId,
+          userId: data.userId,
+          date,
+        },
+      });
+    } else {
+      await this.prisma.timeClockDayExtra.upsert({
+        where: {
+          organizationId_userId_date: {
+            organizationId: user.organizationId,
+            userId: data.userId,
+            date,
+          },
+        },
+        create: {
+          organizationId: user.organizationId,
+          storeId: data.storeId,
+          userId: data.userId,
+          date,
+          extraDiurnaMinutes: data.extraDiurnaMinutes,
+          extraNoturnaMinutes: data.extraNoturnaMinutes,
+          updatedById: user.id,
+        },
+        update: {
+          storeId: data.storeId,
+          extraDiurnaMinutes: data.extraDiurnaMinutes,
+          extraNoturnaMinutes: data.extraNoturnaMinutes,
+          updatedById: user.id,
+        },
+      });
+    }
+
+    const [year, month] = data.date.split('-').map(Number);
+    const cardsResult = await this.getTimeClockCards(user, {
+      storeId: data.storeId,
+      year,
+      month,
+      userId: data.userId,
+      roleFilter: 'all',
+    });
+    return { card: cardsResult.cards[0] ?? null };
   }
 
   /* ---------------------------------------------------------------------- */
