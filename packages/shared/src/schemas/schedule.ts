@@ -98,6 +98,108 @@ export const clearScheduleSchema = z.object({
 });
 export type ClearScheduleInput = z.infer<typeof clearScheduleSchema>;
 
+/**
+ * WEEKLY: a mesma semana se repete (modelo 5x2 da EC 141).
+ * TWELVE_THIRTY_SIX: 12h de plantão e 36h de descanso, dia sim dia não (CLT art. 59-A).
+ */
+export const SCHEDULE_PATTERNS = ['WEEKLY', 'TWELVE_THIRTY_SIX'] as const;
+export type SchedulePattern = (typeof SCHEDULE_PATTERNS)[number];
+
+export const SCHEDULE_PATTERN_LABELS: Record<SchedulePattern, string> = {
+  WEEKLY: 'Semanal 5x2',
+  TWELVE_THIRTY_SIX: '12x36',
+};
+
+/** Plantão 12x36 tem exatamente 12 horas entre entrada e saída (pode cruzar a meia-noite). */
+export const TWELVE_THIRTY_SIX_SHIFT_MINUTES = 12 * 60;
+
+export function hmToMinutes(hm: string): number {
+  const [h, m] = hm.slice(0, 5).split(':').map(Number);
+  return h * 60 + m;
+}
+
+/** Duração do turno. Se a saída é no dia seguinte, soma as horas depois da meia-noite. */
+export function shiftSpanMinutes(start: string, end: string): number {
+  const startMin = hmToMinutes(start);
+  const endMin = hmToMinutes(end);
+  if (endMin === startMin) return 0;
+  return endMin > startMin ? endMin - startMin : endMin + 24 * 60 - startMin;
+}
+
+function dateKeyToUtcDayNumber(key: string): number {
+  const [year, month, day] = key.split('-').map(Number);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+}
+
+/** Dia de plantão no ciclo 12x36: a data âncora trabalha, a seguinte folga, e assim por diante. */
+export function isTwelveThirtySixWorkDay(dateKey: string, anchorKey: string): boolean {
+  const diff = dateKeyToUtcDayNumber(dateKey) - dateKeyToUtcDayNumber(anchorKey);
+  return ((diff % 2) + 2) % 2 === 0;
+}
+
+/**
+ * Limite semanal da EC 141 / Decreto 13.173.
+ * Até 15/12/2026: 44h. De 16/12/2026 a 15/12/2027: 42h. A partir de 16/12/2027: 40h.
+ */
+export function weeklyHourLimitOnDate(dateKey: string): 44 | 42 | 40 {
+  if (dateKey < '2026-12-16') return 44;
+  if (dateKey < '2027-12-16') return 42;
+  return 40;
+}
+
+export function daysInCalendarMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+export function calendarDateKey(year: number, month: number, day: number): string {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** Menor limite semanal que vale em algum dia do mês (o padrão semanal precisa caber nele). */
+export function strictWeeklyHourLimitForMonth(year: number, month: number): 44 | 42 | 40 {
+  const total = daysInCalendarMonth(year, month);
+  let limit: 44 | 42 | 40 = 44;
+  for (let day = 1; day <= total; day += 1) {
+    const onDay = weeklyHourLimitOnDate(calendarDateKey(year, month, day));
+    if (onDay < limit) limit = onDay;
+  }
+  return limit;
+}
+
+/**
+ * Teto de horas do mês-calendário: soma (limite do dia ÷ 7).
+ * É a média mensal usada para ver se o 12x36 passou do limite constitucional.
+ */
+export function monthHourCeilingMinutes(year: number, month: number): number {
+  const total = daysInCalendarMonth(year, month);
+  let sum = 0;
+  for (let day = 1; day <= total; day += 1) {
+    sum += (weeklyHourLimitOnDate(calendarDateKey(year, month, day)) * 60) / 7;
+  }
+  return sum;
+}
+
+export function twelveThirtySixMonthStats(input: {
+  year: number;
+  month: number;
+  anchorDate: string;
+  startTime: string;
+  endTime: string;
+}): { shifts: number; workedMinutes: number; ceilingMinutes: number } {
+  const total = daysInCalendarMonth(input.year, input.month);
+  const span = shiftSpanMinutes(input.startTime, input.endTime);
+  let shifts = 0;
+  for (let day = 1; day <= total; day += 1) {
+    const key = calendarDateKey(input.year, input.month, day);
+    if (isTwelveThirtySixWorkDay(key, input.anchorDate)) shifts += 1;
+  }
+  return {
+    shifts,
+    workedMinutes: shifts * span,
+    ceilingMinutes: monthHourCeilingMinutes(input.year, input.month),
+  };
+}
+
 /** weekday: 0=Domingo … 6=Sábado (Date.getDay). */
 export const WEEKDAY_LABELS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
 export const WEEKDAY_LABELS = [
@@ -130,12 +232,77 @@ export const weeklyScheduleDaySchema = z
     }
   });
 
-export const upsertWeeklyScheduleSchema = z.object({
-  storeId: z.string().min(1),
-  name: z.string().min(1).max(120),
-  active: z.boolean().default(true),
-  days: z.array(weeklyScheduleDaySchema).length(7),
-});
+export const upsertWeeklyScheduleSchema = z
+  .object({
+    storeId: z.string().min(1),
+    name: z.string().min(1).max(120),
+    active: z.boolean().default(true),
+    pattern: z.enum(SCHEDULE_PATTERNS).default('WEEKLY'),
+    days: z.array(weeklyScheduleDaySchema).max(7).optional(),
+    cycleAnchorDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida (YYYY-MM-DD)')
+      .optional()
+      .nullable(),
+    cycleStartTime: timeHm,
+    cycleEndTime: timeHm,
+    cycleBreakStart: timeHm,
+    cycleBreakEnd: timeHm,
+  })
+  .superRefine((data, ctx) => {
+    if (data.pattern === 'TWELVE_THIRTY_SIX') {
+      if (!data.cycleAnchorDate) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Informe o primeiro dia de plantão.',
+          path: ['cycleAnchorDate'],
+        });
+      }
+      if (!data.cycleStartTime || !data.cycleEndTime) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Informe a entrada e a saída do plantão de 12 horas.',
+          path: ['cycleStartTime'],
+        });
+        return;
+      }
+      const span = shiftSpanMinutes(data.cycleStartTime, data.cycleEndTime);
+      if (span !== TWELVE_THIRTY_SIX_SHIFT_MINUTES) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'No 12x36 a saída precisa ser 12 horas depois da entrada.',
+          path: ['cycleEndTime'],
+        });
+      }
+      const hasBreakStart = Boolean(data.cycleBreakStart);
+      const hasBreakEnd = Boolean(data.cycleBreakEnd);
+      if (hasBreakStart !== hasBreakEnd) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Informe o início e o fim do intervalo, ou deixe os dois em branco.',
+          path: ['cycleBreakStart'],
+        });
+      }
+      return;
+    }
+
+    if (!data.days || data.days.length !== 7) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Informe os 7 dias da semana.',
+        path: ['days'],
+      });
+      return;
+    }
+    const weekdays = new Set(data.days.map((day) => day.weekday));
+    if (weekdays.size !== 7) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Informe exatamente um dia para cada weekday 0–6.',
+        path: ['days'],
+      });
+    }
+  });
 export type UpsertWeeklyScheduleInput = z.infer<typeof upsertWeeklyScheduleSchema>;
 
 export const weeklyScheduleListQuerySchema = z.object({

@@ -3,9 +3,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   WEEKDAY_LABELS,
+  calendarDateKey,
   canAccessHorarios,
+  daysInCalendarMonth,
+  isTwelveThirtySixWorkDay,
+  shiftSpanMinutes,
+  strictWeeklyHourLimitForMonth,
+  twelveThirtySixMonthStats,
   type AuthUser,
   type ScheduleDayType,
+  type SchedulePattern,
 } from '@gas-erp/shared';
 import { api, getToken } from '@/lib/api';
 import { FilterBar, FilterField } from '@/components/filters';
@@ -30,8 +37,14 @@ type WeeklyItem = {
   storeName: string;
   name: string;
   active: boolean;
+  pattern?: SchedulePattern;
   type: string;
   summary: string;
+  cycleAnchorDate?: string | null;
+  cycleStartTime?: string | null;
+  cycleEndTime?: string | null;
+  cycleBreakStart?: string | null;
+  cycleBreakEnd?: string | null;
   user: { id: string; name: string; role: string; email: string };
   days: Array<{
     weekday: number;
@@ -62,9 +75,10 @@ const ROLE_LABEL: Record<string, string> = {
   STORE_MANAGER: 'Gerente',
 };
 
-function emptyWeek(): DayDraft[] {
+/** 5x2: segunda a sexta, 8h com intervalo, sábado e domingo de folga. */
+function fiveByTwoWeek(): DayDraft[] {
   return Array.from({ length: 7 }, (_, weekday) => {
-    const off = weekday === 0;
+    const off = weekday === 0 || weekday === 6;
     return {
       weekday,
       dayType: off ? 'DAY_OFF' : 'WORK',
@@ -74,6 +88,20 @@ function emptyWeek(): DayDraft[] {
       breakEnd: off ? '00:00' : '13:00',
     };
   });
+}
+
+function todayKey(): string {
+  const now = new Date();
+  return calendarDateKey(now.getFullYear(), now.getMonth() + 1, now.getDate());
+}
+
+function formatHours(minutes: number): string {
+  const rounded = Math.round(minutes);
+  const sign = rounded < 0 ? '-' : '';
+  const abs = Math.abs(rounded);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return m === 0 ? `${sign}${h}h` : `${sign}${h}h${String(m).padStart(2, '0')}`;
 }
 
 /** Segunda=1 … Domingo=0 no final da tabela (como no print). */
@@ -126,7 +154,13 @@ export function WeeklySchedulesPanel({
   const [formName, setFormName] = useState('');
   const [formActive, setFormActive] = useState(true);
   const [formStoreId, setFormStoreId] = useState('');
-  const [days, setDays] = useState<DayDraft[]>(emptyWeek);
+  const [pattern, setPattern] = useState<SchedulePattern>('WEEKLY');
+  const [cycleAnchor, setCycleAnchor] = useState(todayKey);
+  const [cycleStart, setCycleStart] = useState('07:00');
+  const [cycleEnd, setCycleEnd] = useState('19:00');
+  const [cycleBreakStart, setCycleBreakStart] = useState('');
+  const [cycleBreakEnd, setCycleBreakEnd] = useState('');
+  const [days, setDays] = useState<DayDraft[]>(fiveByTwoWeek);
 
   const now = new Date();
   const [applyYear, setApplyYear] = useState(now.getFullYear());
@@ -189,7 +223,13 @@ export function WeeklySchedulesPanel({
       || stores?.[0]?.id
       || '';
     setFormStoreId(preferred);
-    setDays(emptyWeek());
+    setPattern('WEEKLY');
+    setCycleAnchor(todayKey());
+    setCycleStart('07:00');
+    setCycleEnd('19:00');
+    setCycleBreakStart('');
+    setCycleBreakEnd('');
+    setDays(fiveByTwoWeek());
     setApplyMsg(null);
     setMode('form');
   }
@@ -200,9 +240,15 @@ export function WeeklySchedulesPanel({
     setFormName(item.name);
     setFormActive(item.active);
     setFormStoreId(item.storeId);
+    setPattern(item.pattern === 'TWELVE_THIRTY_SIX' ? 'TWELVE_THIRTY_SIX' : 'WEEKLY');
+    setCycleAnchor(item.cycleAnchorDate ?? todayKey());
+    setCycleStart(item.cycleStartTime?.slice(0, 5) || '07:00');
+    setCycleEnd(item.cycleEndTime?.slice(0, 5) || '19:00');
+    setCycleBreakStart(item.cycleBreakStart?.slice(0, 5) || '');
+    setCycleBreakEnd(item.cycleBreakEnd?.slice(0, 5) || '');
     const byWd = new Map(item.days.map((d) => [d.weekday, d]));
     setDays(
-      emptyWeek().map((blank) => {
+      fiveByTwoWeek().map((blank) => {
         const d = byWd.get(blank.weekday);
         if (!d) return blank;
         return {
@@ -249,19 +295,34 @@ export function WeeklySchedulesPanel({
       `/schedules/weeklies/${formUserId}`,
       {
         method: 'PUT',
-        body: JSON.stringify({
-          storeId: formStoreId,
-          name: formName.trim() || 'Horário',
-          active: formActive,
-          days: days.map((d) => ({
-            weekday: d.weekday,
-            dayType: d.dayType === 'DAY_OFF' ? 'DAY_OFF' : 'WORK',
-            startTime: d.dayType === 'DAY_OFF' ? null : d.startTime,
-            endTime: d.dayType === 'DAY_OFF' ? null : d.endTime,
-            breakStart: d.dayType === 'DAY_OFF' ? null : d.breakStart,
-            breakEnd: d.dayType === 'DAY_OFF' ? null : d.breakEnd,
-          })),
-        }),
+        body: JSON.stringify(
+          pattern === 'TWELVE_THIRTY_SIX'
+            ? {
+                storeId: formStoreId,
+                name: formName.trim() || 'Horário',
+                active: formActive,
+                pattern,
+                cycleAnchorDate: cycleAnchor,
+                cycleStartTime: cycleStart,
+                cycleEndTime: cycleEnd,
+                cycleBreakStart: cycleBreakStart || null,
+                cycleBreakEnd: cycleBreakEnd || null,
+              }
+            : {
+                storeId: formStoreId,
+                name: formName.trim() || 'Horário',
+                active: formActive,
+                pattern: 'WEEKLY',
+                days: days.map((d) => ({
+                  weekday: d.weekday,
+                  dayType: d.dayType === 'DAY_OFF' ? 'DAY_OFF' : 'WORK',
+                  startTime: d.dayType === 'DAY_OFF' ? null : d.startTime,
+                  endTime: d.dayType === 'DAY_OFF' ? null : d.endTime,
+                  breakStart: d.dayType === 'DAY_OFF' ? null : d.breakStart,
+                  breakEnd: d.dayType === 'DAY_OFF' ? null : d.breakEnd,
+                })),
+              },
+        ),
       },
       getToken(),
     );
@@ -339,6 +400,58 @@ export function WeeklySchedulesPanel({
     }
   }
 
+  const weekLimitHours = strictWeeklyHourLimitForMonth(applyYear, applyMonth);
+  const offDayCount = days.filter((day) => day.dayType === 'DAY_OFF').length;
+  const weeklyWarnings = useMemo(() => {
+    if (pattern !== 'WEEKLY') return [];
+    const notes: string[] = [];
+    if (offDayCount < 2) {
+      notes.push('A escala 5x2 pede dois dias de folga na semana. Marque mais um dia como folga.');
+    }
+    const longDay = days.some((day) => {
+      if (day.dayType === 'DAY_OFF') return false;
+      const [h, m] = dayTotalLabel(day).split(':').map(Number);
+      return h * 60 + m > 8 * 60;
+    });
+    if (longDay) {
+      notes.push('Cada dia de trabalho da escala semanal deve ficar em até 8 horas.');
+    }
+    const weekMinutes = days.reduce((sum, day) => {
+      const [h, m] = dayTotalLabel(day).split(':').map(Number);
+      return sum + h * 60 + m;
+    }, 0);
+    if (weekMinutes > weekLimitHours * 60) {
+      notes.push(
+        `A semana soma ${formatHours(weekMinutes)} e o limite deste mês é ${weekLimitHours}h. Reduza a carga ou use a escala 12x36.`,
+      );
+    }
+    return notes;
+  }, [days, offDayCount, pattern, weekLimitHours]);
+
+  const cyclePreview = useMemo(() => {
+    if (pattern !== 'TWELVE_THIRTY_SIX' || !cycleAnchor || !cycleStart || !cycleEnd) return null;
+    const span = shiftSpanMinutes(cycleStart, cycleEnd);
+    if (span !== 12 * 60) {
+      return { invalid: true as const, span };
+    }
+    const stats = twelveThirtySixMonthStats({
+      year: applyYear,
+      month: applyMonth,
+      anchorDate: cycleAnchor,
+      startTime: cycleStart,
+      endTime: cycleEnd,
+    });
+    const totalDays = daysInCalendarMonth(applyYear, applyMonth);
+    const sample: string[] = [];
+    for (let day = 1; day <= totalDays && sample.length < 8; day += 1) {
+      const key = calendarDateKey(applyYear, applyMonth, day);
+      if (isTwelveThirtySixWorkDay(key, cycleAnchor)) {
+        sample.push(key.slice(8));
+      }
+    }
+    return { invalid: false as const, span, stats, sample };
+  }, [applyMonth, applyYear, cycleAnchor, cycleEnd, cycleStart, pattern]);
+
   const weekTotal = useMemo(
     () =>
       days.reduce((sum, d) => {
@@ -370,8 +483,8 @@ export function WeeklySchedulesPanel({
               {editingUserId ? 'Editar horário' : 'Novo horário'}
             </h2>
             <p className="text-sm text-slate-500">
-              Um padrão por pessoa (entregador ou atendente). A unidade abaixo é só a referência
-              padrão dos dias gerados. Status Inativo remove a pessoa da Escala e da folha de ponto.
+              Um padrão por pessoa. A semanal 5x2 repete a mesma semana; a 12x36 alterna plantão e
+              descanso a partir de uma data. Status Inativo tira a pessoa da escala e do ponto.
             </p>
           </div>
           <Button type="button" variant="secondary" onClick={() => setMode('list')}>
@@ -467,6 +580,142 @@ export function WeeklySchedulesPanel({
             </div>
           </div>
 
+          <div>
+            <Label>Tipo de escala</Label>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <label
+                className={cn(
+                  'cursor-pointer rounded-lg border px-3 py-2 text-sm',
+                  pattern === 'WEEKLY'
+                    ? 'border-brand-500 bg-brand-50'
+                    : 'border-slate-200 bg-white',
+                )}
+              >
+                <input
+                  type="radio"
+                  className="mr-2"
+                  checked={pattern === 'WEEKLY'}
+                  disabled={!canEdit}
+                  onChange={() => setPattern('WEEKLY')}
+                />
+                <span className="font-medium text-slate-900">Semanal 5x2</span>
+                <p className="mt-1 text-xs text-slate-500">
+                  A mesma semana se repete no mês. Dois dias de folga e até 8 horas por dia.
+                </p>
+              </label>
+              <label
+                className={cn(
+                  'cursor-pointer rounded-lg border px-3 py-2 text-sm',
+                  pattern === 'TWELVE_THIRTY_SIX'
+                    ? 'border-brand-500 bg-brand-50'
+                    : 'border-slate-200 bg-white',
+                )}
+              >
+                <input
+                  type="radio"
+                  className="mr-2"
+                  checked={pattern === 'TWELVE_THIRTY_SIX'}
+                  disabled={!canEdit}
+                  onChange={() => setPattern('TWELVE_THIRTY_SIX')}
+                />
+                <span className="font-medium text-slate-900">12x36</span>
+                <p className="mt-1 text-xs text-slate-500">
+                  12 horas de plantão e 36 de descanso, dia sim dia não. O colega do par começa no dia seguinte.
+                </p>
+              </label>
+            </div>
+          </div>
+
+          {pattern === 'WEEKLY' && weeklyWarnings.length > 0 ? (
+            <Alert>
+              {weeklyWarnings.join(' ')} A partir de 16/12/2026 o limite semanal é 42h; a partir de 16/12/2027, 40h.
+            </Alert>
+          ) : null}
+
+          {pattern === 'TWELVE_THIRTY_SIX' ? (
+            <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div>
+                  <Label>Primeiro plantão</Label>
+                  <Input
+                    type="date"
+                    value={cycleAnchor}
+                    disabled={!canEdit}
+                    onChange={(e) => setCycleAnchor(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label>Entrada</Label>
+                  <Input
+                    type="time"
+                    value={cycleStart}
+                    disabled={!canEdit}
+                    onChange={(e) => setCycleStart(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label>Saída</Label>
+                  <Input
+                    type="time"
+                    value={cycleEnd}
+                    disabled={!canEdit}
+                    onChange={(e) => setCycleEnd(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label>Intervalo início</Label>
+                  <Input
+                    type="time"
+                    value={cycleBreakStart}
+                    disabled={!canEdit}
+                    onChange={(e) => setCycleBreakStart(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label>Intervalo fim</Label>
+                  <Input
+                    type="time"
+                    value={cycleBreakEnd}
+                    disabled={!canEdit}
+                    onChange={(e) => setCycleBreakEnd(e.target.value)}
+                  />
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">
+                A saída precisa fechar 12 horas depois da entrada (07:00–19:00 ou 19:00–07:00).
+                O intervalo é opcional. A 12x36 segue por acordo coletivo; se a média do mês passar
+                do limite, as horas acima entram como compensação ou extra.
+              </p>
+              {cyclePreview?.invalid ? (
+                <Alert>
+                  Este turno tem {formatHours(cyclePreview.span)}, e o 12x36 pede 12 horas.
+                </Alert>
+              ) : cyclePreview ? (
+                <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                  Em {MONTH_NAMES[applyMonth - 1]}/{applyYear}: {cyclePreview.stats.shifts} plantões (
+                  {formatHours(cyclePreview.stats.workedMinutes)}), teto do mês{' '}
+                  {formatHours(cyclePreview.stats.ceilingMinutes)}.
+                  {cyclePreview.stats.workedMinutes - cyclePreview.stats.ceilingMinutes > 30
+                    ? ` Passa ${formatHours(cyclePreview.stats.workedMinutes - cyclePreview.stats.ceilingMinutes)} do limite.`
+                    : ' Dentro do limite do mês.'}
+                  {cyclePreview.sample.length > 0
+                    ? ` Primeiros dias de plantão: ${cyclePreview.sample.join(', ')}.`
+                    : ''}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+          <div className="space-y-2">
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!canEdit}
+              onClick={() => setDays(fiveByTwoWeek())}
+            >
+              Preencher 5x2
+            </Button>
+          </div>
           <div className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
@@ -557,6 +806,8 @@ export function WeeklySchedulesPanel({
               </tfoot>
             </table>
           </div>
+          </div>
+          )}
 
           <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
             <div>

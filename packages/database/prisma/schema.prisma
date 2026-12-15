@@ -122,6 +122,12 @@ enum ScheduleDayType {
   VACATION
 }
 
+/** Semanal (5x2, a mesma semana se repete) ou ciclo 12x36 (dia sim, dia não). */
+enum WorkSchedulePattern {
+  WEEKLY
+  TWELVE_THIRTY_SIX
+}
+
 enum TimeClockPunchType {
   CLOCK_IN
   CLOCK_OUT
@@ -991,6 +997,14 @@ model WorkScheduleWeekly {
   storeId        String
   name           String
   active         Boolean  @default(true)
+  /** WEEKLY repete a semana; TWELVE_THIRTY_SIX alterna plantão de 12h e 36h de descanso. */
+  pattern          WorkSchedulePattern @default(WEEKLY)
+  /** Primeiro dia de plantão do ciclo 12x36. */
+  cycleAnchorDate  DateTime?           @db.Date
+  cycleStartTime   String?
+  cycleEndTime     String?
+  cycleBreakStart  String?
+  cycleBreakEnd    String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 

@@ -5,7 +5,14 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, ScheduleDayType, TimeClockJustificationType, TimeClockPunchType, UserRole } from '@gas-erp/database';
+import {
+  Prisma,
+  ScheduleDayType,
+  TimeClockJustificationType,
+  TimeClockPunchType,
+  UserRole,
+  WorkSchedulePattern,
+} from '@gas-erp/database';
 import {
   AuthUser,
   ROLE_LABELS,
@@ -23,6 +30,9 @@ import {
   haversineDistanceMeters,
   isTimeClockDayComplete,
   isNonWorkingScheduleDay,
+  isTwelveThirtySixWorkDay,
+  shiftSpanMinutes,
+  TWELVE_THIRTY_SIX_SHIFT_MINUTES,
   parseHmToMinutes,
   resolveTimeClockSlotTimes,
   scheduleMonthQuerySchema,
@@ -814,6 +824,19 @@ export class SchedulesService {
     return { deleted: result.count, year: data.year, month: data.month };
   }
 
+  private formatCycleSummary(weekly: {
+    cycleAnchorDate: Date | null;
+    cycleStartTime: string | null;
+    cycleEndTime: string | null;
+  }): string {
+    const start = weekly.cycleStartTime?.slice(0, 5) ?? '—';
+    const end = weekly.cycleEndTime?.slice(0, 5) ?? '—';
+    const anchor = weekly.cycleAnchorDate
+      ? formatDateOnly(weekly.cycleAnchorDate).split('-').reverse().join('/')
+      : 'sem início';
+    return `12x36 · ${start}–${end} · plantões a partir de ${anchor}`;
+  }
+
   private formatWeeklySummary(
     days: Array<{
       weekday: number;
@@ -861,6 +884,12 @@ export class SchedulesService {
     storeId: string;
     name: string;
     active: boolean;
+    pattern: WorkSchedulePattern;
+    cycleAnchorDate: Date | null;
+    cycleStartTime: string | null;
+    cycleEndTime: string | null;
+    cycleBreakStart: string | null;
+    cycleBreakEnd: string | null;
     updatedAt: Date;
     user: { id: string; name: string; role: UserRole; email: string };
     store: { id: string; name: string };
@@ -873,6 +902,9 @@ export class SchedulesService {
       breakEnd: string | null;
     }>;
   }) {
+    const isCycle = weekly.pattern === WorkSchedulePattern.TWELVE_THIRTY_SIX;
+    const offDays = weekly.days.filter((day) => isNonWorkingScheduleDay(day.dayType)).length;
+    const weeklyType = offDays === 2 ? 'Semanal 5x2' : 'Semanal';
     return {
       id: weekly.id,
       userId: weekly.userId,
@@ -880,8 +912,18 @@ export class SchedulesService {
       storeName: weekly.store.name,
       name: weekly.name,
       active: weekly.active,
-      type: 'Semanal' as const,
-      summary: this.formatWeeklySummary(weekly.days),
+      pattern: weekly.pattern,
+      type: isCycle ? '12x36' : weeklyType,
+      summary: isCycle
+        ? this.formatCycleSummary(weekly)
+        : this.formatWeeklySummary(weekly.days),
+      cycleAnchorDate: weekly.cycleAnchorDate
+        ? formatDateOnly(weekly.cycleAnchorDate)
+        : null,
+      cycleStartTime: weekly.cycleStartTime,
+      cycleEndTime: weekly.cycleEndTime,
+      cycleBreakStart: weekly.cycleBreakStart,
+      cycleBreakEnd: weekly.cycleBreakEnd,
       updatedAt: weekly.updatedAt.toISOString(),
       user: {
         id: weekly.user.id,
@@ -986,9 +1028,12 @@ export class SchedulesService {
     assertStoreAccess(user, data.storeId);
     await this.assertUserBelongsToStore(userId, data.storeId, user.organizationId);
 
-    const weekdaySet = new Set(data.days.map((d) => d.weekday));
-    if (weekdaySet.size !== 7) {
-      throw new BadRequestException('Informe exatamente um dia para cada weekday 0–6.');
+    const isCycle = data.pattern === 'TWELVE_THIRTY_SIX';
+    if (!isCycle) {
+      const weekdaySet = new Set((data.days ?? []).map((d) => d.weekday));
+      if (weekdaySet.size !== 7) {
+        throw new BadRequestException('Informe exatamente um dia para cada weekday 0–6.');
+      }
     }
 
     const targetUser = await this.prisma.user.findFirst({
@@ -1004,6 +1049,24 @@ export class SchedulesService {
       throw new BadRequestException('Horário semanal só para entregadores, atendentes ou gerentes.');
     }
 
+    const cycleFields = isCycle
+      ? {
+          pattern: WorkSchedulePattern.TWELVE_THIRTY_SIX,
+          cycleAnchorDate: parseDateOnly(data.cycleAnchorDate!),
+          cycleStartTime: data.cycleStartTime ?? null,
+          cycleEndTime: data.cycleEndTime ?? null,
+          cycleBreakStart: data.cycleBreakStart ?? null,
+          cycleBreakEnd: data.cycleBreakEnd ?? null,
+        }
+      : {
+          pattern: WorkSchedulePattern.WEEKLY,
+          cycleAnchorDate: null,
+          cycleStartTime: null,
+          cycleEndTime: null,
+          cycleBreakStart: null,
+          cycleBreakEnd: null,
+        };
+
     await this.prisma.$transaction(async (tx) => {
       const weekly = await tx.workScheduleWeekly.upsert({
         where: { userId },
@@ -1013,29 +1076,33 @@ export class SchedulesService {
           storeId: data.storeId,
           name: data.name,
           active: data.active,
+          ...cycleFields,
         },
         update: {
           storeId: data.storeId,
           name: data.name,
           active: data.active,
+          ...cycleFields,
         },
       });
 
       await tx.workScheduleWeeklyDay.deleteMany({ where: { weeklyId: weekly.id } });
-      await tx.workScheduleWeeklyDay.createMany({
-        data: data.days.map((day) => {
-          const isOff = isNonWorkingScheduleDay(day.dayType);
-          return {
-            weeklyId: weekly.id,
-            weekday: day.weekday,
-            dayType: day.dayType as ScheduleDayType,
-            startTime: isOff ? null : day.startTime ?? null,
-            endTime: isOff ? null : day.endTime ?? null,
-            breakStart: isOff ? null : day.breakStart ?? null,
-            breakEnd: isOff ? null : day.breakEnd ?? null,
-          };
-        }),
-      });
+      if (!isCycle && data.days) {
+        await tx.workScheduleWeeklyDay.createMany({
+          data: data.days.map((day) => {
+            const isOff = isNonWorkingScheduleDay(day.dayType);
+            return {
+              weeklyId: weekly.id,
+              weekday: day.weekday,
+              dayType: day.dayType as ScheduleDayType,
+              startTime: isOff ? null : day.startTime ?? null,
+              endTime: isOff ? null : day.endTime ?? null,
+              breakStart: isOff ? null : day.breakStart ?? null,
+              breakEnd: isOff ? null : day.breakEnd ?? null,
+            };
+          }),
+        });
+      }
     });
 
     if (data.active === false) {
@@ -1078,6 +1145,10 @@ export class SchedulesService {
     const storeId = data.storeId ?? weekly.storeId;
     assertStoreAccess(user, storeId);
     await this.assertUserBelongsToStore(userId, storeId, user.organizationId);
+
+    if (weekly.pattern === WorkSchedulePattern.TWELVE_THIRTY_SIX) {
+      return this.applyTwelveThirtySix(user, userId, weekly, storeId, data.year, data.month);
+    }
 
     const byWeekday = new Map(weekly.days.map((d) => [d.weekday, d]));
     const totalDays = daysInMonth(data.year, data.month);
@@ -1131,6 +1202,73 @@ export class SchedulesService {
     }
 
     return { created, skipped, year: data.year, month: data.month };
+  }
+
+  /** Preenche o mês com plantão dia sim, dia não a partir da data âncora. */
+  private async applyTwelveThirtySix(
+    user: AuthUser,
+    userId: string,
+    weekly: {
+      cycleAnchorDate: Date | null;
+      cycleStartTime: string | null;
+      cycleEndTime: string | null;
+      cycleBreakStart: string | null;
+      cycleBreakEnd: string | null;
+    },
+    storeId: string,
+    year: number,
+    month: number,
+  ) {
+    if (!weekly.cycleAnchorDate || !weekly.cycleStartTime || !weekly.cycleEndTime) {
+      throw new BadRequestException('Escala 12x36 sem data de início ou horário do plantão.');
+    }
+    const span = shiftSpanMinutes(weekly.cycleStartTime, weekly.cycleEndTime);
+    if (span !== TWELVE_THIRTY_SIX_SHIFT_MINUTES) {
+      throw new BadRequestException('O plantão 12x36 precisa ter 12 horas entre a entrada e a saída.');
+    }
+
+    const anchor = formatDateOnly(weekly.cycleAnchorDate);
+    const totalDays = daysInMonth(year, month);
+    const { start, end } = monthBounds(year, month);
+    const existing = await this.prisma.workScheduleEntry.findMany({
+      where: {
+        organizationId: user.organizationId,
+        userId,
+        date: { gte: start, lt: end },
+      },
+      select: { date: true },
+    });
+    const existingKeys = new Set(existing.map((entry) => formatDateOnly(entry.date)));
+
+    let created = 0;
+    let skipped = 0;
+    for (let day = 1; day <= totalDays; day += 1) {
+      const date = new Date(Date.UTC(year, month - 1, day));
+      const key = formatDateOnly(date);
+      if (existingKeys.has(key)) {
+        skipped += 1;
+        continue;
+      }
+      const work = isTwelveThirtySixWorkDay(key, anchor);
+      await this.prisma.workScheduleEntry.create({
+        data: {
+          organizationId: user.organizationId,
+          storeId,
+          userId,
+          date,
+          dayType: work ? ScheduleDayType.WORK : ScheduleDayType.DAY_OFF,
+          startTime: work ? weekly.cycleStartTime : null,
+          endTime: work ? weekly.cycleEndTime : null,
+          breakStart: work ? weekly.cycleBreakStart : null,
+          breakEnd: work ? weekly.cycleBreakEnd : null,
+          createdById: user.id,
+          updatedById: user.id,
+        },
+      });
+      created += 1;
+    }
+
+    return { created, skipped, year, month };
   }
 
   async applyStoreWeeklies(user: AuthUser, input: unknown) {
