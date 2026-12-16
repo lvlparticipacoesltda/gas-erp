@@ -157,6 +157,8 @@ export default function ScheduleScreen() {
   const [storeName, setStoreName] = useState<string>('');
   const [storeLat, setStoreLat] = useState<number | null>(null);
   const [storeLng, setStoreLng] = useState<number | null>(null);
+  const [punchStores, setPunchStores] = useState<NonNullable<TimeClockMe['punchStores']>>([]);
+  const [punchStoreName, setPunchStoreName] = useState('');
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [punch, setPunch] = useState<TimeClockMe | null>(null);
   const [punchBusy, setPunchBusy] = useState(false);
@@ -168,6 +170,7 @@ export default function ScheduleScreen() {
   const lastGeoRef = useRef<{
     pos: Location.LocationObject;
     dist: number;
+    storeId: string | null;
     at: number;
   } | null>(null);
 
@@ -176,6 +179,8 @@ export default function ScheduleScreen() {
     setStoreName('');
     setStoreLat(null);
     setStoreLng(null);
+    setPunchStores([]);
+    setPunchStoreName('');
     setEntries([]);
     setPunch(null);
     setPhotoUri(null);
@@ -215,6 +220,7 @@ export default function ScheduleScreen() {
     try {
       const data = await fetchMyTimeClock(sid);
       setPunch(data);
+      setPunchStores(data.punchStores ?? []);
     } catch (err) {
       setPunch(null);
       if (isForbidden(err)) {
@@ -309,6 +315,7 @@ export default function ScheduleScreen() {
   }, [punch]);
 
   const isAttendant = user?.role === 'ATTENDANT';
+  const isDeliverer = user?.role === 'DELIVERER';
 
   const dayComplete = useMemo(() => {
     if (!punch) return false;
@@ -365,7 +372,21 @@ export default function ScheduleScreen() {
   }
 
   async function refreshDistance() {
-    if (storeLat == null || storeLng == null) {
+    const locatedStores = isDeliverer
+      ? punchStores.filter((s) => s.latitude != null && s.longitude != null)
+      : [];
+    if (isDeliverer) {
+      if (locatedStores.length === 0) {
+        setDistanceM(null);
+        setPunchStoreName('');
+        setError(
+          punch
+            ? 'Nenhuma unidade com coordenadas cadastradas. Peça para atualizar o endereço da loja no painel.'
+            : null,
+        );
+        return null;
+      }
+    } else if (storeLat == null || storeLng == null) {
       setDistanceM(null);
       setError(
         'A unidade do ponto não tem coordenadas cadastradas. Peça para atualizar o endereço da loja no painel.',
@@ -406,16 +427,53 @@ export default function ScheduleScreen() {
         return null;
       }
 
+      if (isDeliverer) {
+        let nearest: { id: string; name: string; dist: number } | null = null;
+        let inside: { id: string; name: string; dist: number } | null = null;
+        for (const store of locatedStores) {
+          const dist = haversineDistanceMeters(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            store.latitude as number,
+            store.longitude as number,
+          );
+          if (!nearest || dist < nearest.dist) {
+            nearest = { id: store.id, name: store.name, dist };
+          }
+          if (dist <= TIME_CLOCK_GEOFENCE_METERS && (!inside || dist < inside.dist)) {
+            inside = { id: store.id, name: store.name, dist };
+          }
+        }
+        const chosen = inside ?? nearest;
+        if (!chosen) return null;
+        setPunchStoreName(inside?.name ?? '');
+        setDistanceM(chosen.dist);
+        lastGeoRef.current = {
+          pos,
+          dist: chosen.dist,
+          storeId: inside?.id ?? null,
+          at: Date.now(),
+        };
+        if (inside) {
+          setError(null);
+        } else if (nearest) {
+          setError(
+            `Nenhuma unidade em até ${TIME_CLOCK_GEOFENCE_METERS} m. A mais próxima é ${nearest.name}, a ~${Math.round(nearest.dist)} m.`,
+          );
+        }
+        return { pos, dist: chosen.dist, storeId: inside?.id ?? null };
+      }
+
       const dist = haversineDistanceMeters(
         pos.coords.latitude,
         pos.coords.longitude,
-        storeLat,
-        storeLng,
+        storeLat as number,
+        storeLng as number,
       );
       setDistanceM(dist);
-      lastGeoRef.current = { pos, dist, at: Date.now() };
+      lastGeoRef.current = { pos, dist, storeId, at: Date.now() };
       setError(null);
-      return { pos, dist };
+      return { pos, dist, storeId };
     } catch (err) {
       const raw = err instanceof Error ? err.message : '';
       const friendly = /unavailable|location services|timed out|TIMEOUT/i.test(raw)
@@ -433,6 +491,7 @@ export default function ScheduleScreen() {
       cached
       && Date.now() - cached.at < 45_000
       && cached.dist <= TIME_CLOCK_GEOFENCE_METERS
+      && cached.storeId
     ) {
       return cached;
     }
@@ -499,9 +558,10 @@ export default function ScheduleScreen() {
   }
 
   async function submitPunch() {
-    if (!storeId || !punch || !activePunchSlot || !activePunchType || dayComplete || punchSyncing) {
+    if (!punch || !activePunchSlot || !activePunchType || dayComplete || punchSyncing) {
       return;
     }
+    if (!isDeliverer && !storeId) return;
     if (!photoBase64) {
       setError('Tire uma foto para validar o ponto.');
       return;
@@ -512,7 +572,7 @@ export default function ScheduleScreen() {
     try {
       const geo = await resolveGeoForPunch();
       if (!geo) throw new Error('Não foi possível obter o GPS.');
-      if (geo.dist > TIME_CLOCK_GEOFENCE_METERS) {
+      if (!geo.storeId || geo.dist > TIME_CLOCK_GEOFENCE_METERS) {
         throw new Error(
           `Você está a ~${Math.round(geo.dist)} m da unidade. Aproxime-se (máx. ${TIME_CLOCK_GEOFENCE_METERS} m).`,
         );
@@ -520,7 +580,7 @@ export default function ScheduleScreen() {
 
       const type = activePunchType;
       const slot = activePunchSlot;
-      const sid = storeId;
+      const sid = geo.storeId;
       const snapshot = punch;
       const b64 = photoBase64.replace(/^data:image\/\w+;base64,/, '');
 
@@ -543,7 +603,7 @@ export default function ScheduleScreen() {
             accuracy: geo.pos.coords.accuracy ?? undefined,
             photoBase64: b64,
           });
-          await loadPunch(sid);
+          await loadPunch(storeId ?? sid);
         } catch (err) {
           const message = errorMessage(
             err,
@@ -555,7 +615,7 @@ export default function ScheduleScreen() {
             clearScheduleState();
           } else {
             try {
-              await loadPunch(sid);
+              await loadPunch(storeId ?? sid);
             } catch {
               setPunch(snapshot);
             }
@@ -770,17 +830,23 @@ export default function ScheduleScreen() {
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Bater ponto</Text>
-          {storeName ? (
+          {isDeliverer || storeName ? (
             <View style={styles.punchUnitBanner}>
               <Ionicons name="business-outline" size={16} color={colors.primary} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.punchUnitLabel}>Ponto nesta unidade</Text>
-                <Text style={styles.punchUnitName}>{storeName}</Text>
+                <Text style={styles.punchUnitName}>
+                  {isDeliverer
+                    ? (punchStoreName || 'Nenhuma unidade no raio')
+                    : storeName}
+                </Text>
               </View>
             </View>
           ) : null}
           <Text style={styles.hint}>
-            Disponível a até {TIME_CLOCK_GEOFENCE_METERS} m da unidade. Foto obrigatória.
+            {isDeliverer
+              ? `Qualquer unidade, a até ${TIME_CLOCK_GEOFENCE_METERS} m. Foto obrigatória.`
+              : `Disponível a até ${TIME_CLOCK_GEOFENCE_METERS} m da unidade. Foto obrigatória.`}
             {isAttendant
               ? ' Após ENT.1, toque no horário desejado (pode pular SAÍ.1 / ENT.2).'
               : ''}

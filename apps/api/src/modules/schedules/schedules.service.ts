@@ -1391,22 +1391,8 @@ export class SchedulesService {
       await this.assertMobileTimeClockAllowed(user);
     }
     const params = timeClockMeQuerySchema.parse(query);
-    if (user.role === 'DELIVERER' && !user.storeIds.includes(params.storeId)) {
-      const todayKey = todayDateKey(BR_TZ);
-      const todayEntry = await this.prisma.workScheduleEntry.findUnique({
-        where: {
-          organizationId_userId_date: {
-            organizationId: user.organizationId,
-            userId: user.id,
-            date: parseDateOnly(todayKey),
-          },
-        },
-        select: { storeId: true },
-      });
-      if (todayEntry?.storeId !== params.storeId) {
-        throw new ForbiddenException('Sem acesso a esta loja');
-      }
-    } else {
+    const delivererAnyStore = user.role === 'DELIVERER';
+    if (!delivererAnyStore) {
       assertStoreAccess(user, params.storeId);
     }
 
@@ -1417,7 +1403,7 @@ export class SchedulesService {
     const punches = await this.prisma.timeClockPunch.findMany({
       where: {
         organizationId: user.organizationId,
-        storeId: params.storeId,
+        ...(delivererAnyStore ? {} : { storeId: params.storeId }),
         userId: user.id,
         punchedAt: { gte: dayStart, lt: dayEnd },
       },
@@ -1448,6 +1434,13 @@ export class SchedulesService {
       where: { id: params.storeId, organizationId: user.organizationId },
       select: { id: true, name: true, latitude: true, longitude: true },
     });
+    const punchStores = delivererAnyStore
+      ? await this.prisma.store.findMany({
+          where: { organizationId: user.organizationId, active: true },
+          select: { id: true, name: true, latitude: true, longitude: true },
+          orderBy: { name: 'asc' },
+        })
+      : undefined;
 
     const schedule = await this.prisma.workScheduleEntry.findUnique({
       where: {
@@ -1478,6 +1471,7 @@ export class SchedulesService {
           }
         : null,
       geofenceMeters: TIME_CLOCK_GEOFENCE_METERS,
+      punchStores,
     };
   }
 
@@ -1489,22 +1483,8 @@ export class SchedulesService {
     ) {
       await this.assertMobileTimeClockAllowed(user);
     }
-    if (user.role === 'DELIVERER' && data.source === 'MOBILE' && !user.storeIds.includes(data.storeId)) {
-      const todayKey = todayDateKey(BR_TZ);
-      const todayEntry = await this.prisma.workScheduleEntry.findUnique({
-        where: {
-          organizationId_userId_date: {
-            organizationId: user.organizationId,
-            userId: user.id,
-            date: parseDateOnly(todayKey),
-          },
-        },
-        select: { storeId: true },
-      });
-      if (todayEntry?.storeId !== data.storeId) {
-        throw new ForbiddenException('Sem acesso a esta loja');
-      }
-    } else {
+    const delivererAnyStore = user.role === 'DELIVERER' && data.source === 'MOBILE';
+    if (!delivererAnyStore) {
       assertStoreAccess(user, data.storeId);
     }
 
@@ -1527,7 +1507,11 @@ export class SchedulesService {
     }
 
     const store = await this.prisma.store.findFirst({
-      where: { id: data.storeId, organizationId: user.organizationId },
+      where: {
+        id: data.storeId,
+        organizationId: user.organizationId,
+        ...(delivererAnyStore ? { active: true } : {}),
+      },
       select: { id: true, latitude: true, longitude: true },
     });
     if (!store) throw new NotFoundException('Loja não encontrada');
@@ -1538,7 +1522,8 @@ export class SchedulesService {
 
     const dayPunches = await this.prisma.timeClockPunch.findMany({
       where: {
-        storeId: data.storeId,
+        organizationId: user.organizationId,
+        ...(delivererAnyStore ? {} : { storeId: data.storeId }),
         userId: user.id,
         punchedAt: { gte: dayStart, lt: dayEnd },
       },
@@ -1688,7 +1673,6 @@ export class SchedulesService {
     const punches = await this.prisma.timeClockPunch.findMany({
       where: {
         organizationId: user.organizationId,
-        storeId: params.storeId,
         userId: params.userId,
         punchedAt: { gte: dayStart, lt: dayEnd },
       },
@@ -1806,7 +1790,6 @@ export class SchedulesService {
       this.prisma.timeClockPunch.findMany({
         where: {
           organizationId: user.organizationId,
-          storeId: params.storeId,
           userId: { in: userIds },
           punchedAt: { gte: punchFrom, lt: punchTo },
         },
@@ -1981,7 +1964,6 @@ export class SchedulesService {
       this.prisma.timeClockPunch.findMany({
         where: {
           organizationId: user.organizationId,
-          storeId: params.storeId,
           userId: { in: userIds },
           punchedAt: { gte: punchFrom, lt: punchTo },
         },
@@ -1997,7 +1979,6 @@ export class SchedulesService {
       this.prisma.timeClockPunch.findMany({
         where: {
           organizationId: user.organizationId,
-          storeId: params.storeId,
           userId: { in: userIds },
           punchedAt: { gte: punchFrom, lt: punchTo },
           photoBytes: { not: null },

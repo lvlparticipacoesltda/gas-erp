@@ -48,6 +48,13 @@ export interface TimeClockMe {
   }>;
   schedule: Omit<ScheduleEntryDto, 'date'> | null;
   geofenceMeters: number;
+  /** Entregador: unidades ativas em que o ponto pode ser batido. */
+  punchStores?: Array<{
+    id: string;
+    name: string;
+    latitude: number | null;
+    longitude: number | null;
+  }>;
 }
 
 export function fetchMySchedule(year: number, month: number, storeId?: string) {
