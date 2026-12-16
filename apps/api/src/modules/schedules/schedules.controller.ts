@@ -106,6 +106,11 @@ export class SchedulesController {
     return this.schedules.getTimeClockReport(user, query);
   }
 
+  @Get('time-clock/board')
+  board(@CurrentUser() user: AuthUser, @Query() query: Record<string, string>) {
+    return this.schedules.getTimeClockBoard(user, query);
+  }
+
   @Get('time-clock/cards')
   cards(@CurrentUser() user: AuthUser, @Query() query: Record<string, string>) {
     return this.schedules.getTimeClockCards(user, query);

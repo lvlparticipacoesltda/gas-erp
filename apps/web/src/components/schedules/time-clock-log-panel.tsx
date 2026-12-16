@@ -112,6 +112,8 @@ export function TimeClockLogPanel({
   showStoreFilter,
   showRoleTabs,
   backHref,
+  initialStoreId,
+  initialUserId,
 }: {
   user: AuthUser;
   storeId?: string;
@@ -119,6 +121,8 @@ export function TimeClockLogPanel({
   showStoreFilter?: boolean;
   showRoleTabs?: boolean;
   backHref: string;
+  initialStoreId?: string;
+  initialUserId?: string;
 }) {
   const canView = canViewTimeClockLog(user.role, user.permissions);
   const canEdit = canManageSchedules(user.role);
@@ -132,10 +136,10 @@ export function TimeClockLogPanel({
     return list.filter((s) => allowed.has(s.id));
   }, [stores, user.role, user.storeIds]);
   const [storeId, setStoreId] = useState(
-    fixedStoreId ?? visibleStores[0]?.id ?? stores?.[0]?.id ?? '',
+    fixedStoreId ?? initialStoreId ?? visibleStores[0]?.id ?? stores?.[0]?.id ?? '',
   );
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
-  const [userId, setUserId] = useState('');
+  const [userId, setUserId] = useState(initialUserId ?? '');
   const [data, setData] = useState<CardsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

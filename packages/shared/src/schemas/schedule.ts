@@ -369,6 +369,12 @@ export const timeClockReportQuerySchema = z.object({
 });
 export type TimeClockReportQuery = z.infer<typeof timeClockReportQuerySchema>;
 
+/** Painel visual do dia: lojas, equipe e status do ponto. */
+export const timeClockBoardQuerySchema = z.object({
+  storeId: z.string().min(1).optional(),
+});
+export type TimeClockBoardQuery = z.infer<typeof timeClockBoardQuerySchema>;
+
 /** Cartões de ponto (mesmo filtro do report flat). */
 export const timeClockCardsQuerySchema = timeClockReportQuerySchema;
 export type TimeClockCardsQuery = z.infer<typeof timeClockCardsQuerySchema>;

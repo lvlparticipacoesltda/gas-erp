@@ -37,6 +37,7 @@ import {
   parseHmToMinutes,
   resolveTimeClockSlotTimes,
   scheduleMonthQuerySchema,
+  timeClockBoardQuerySchema,
   timeClockCardsQuerySchema,
   timeClockDayPhotosQuerySchema,
   timeClockHistoryQuerySchema,
@@ -128,6 +129,84 @@ function resolveDayStatus(input: {
     }
   }
   return 'OK';
+}
+
+type BoardPresence =
+  | 'off'
+  | 'vacation'
+  | 'leave'
+  | 'waiting'
+  | 'late'
+  | 'active'
+  | 'break'
+  | 'left';
+
+const BOARD_STATUS_LABELS: Record<BoardPresence, string> = {
+  off: 'Folga',
+  vacation: 'Férias',
+  leave: 'Atestado',
+  waiting: 'Aguardando',
+  late: 'Atrasado',
+  active: 'Em atividade',
+  break: 'Intervalo',
+  left: 'Encerrou',
+};
+
+/** Status de hoje para o painel visual. O 1º ponto acende quem já chegou. */
+function resolveBoardPresence(input: {
+  dayType: ScheduleDayType | null;
+  startTime: string | null;
+  endTime: string | null;
+  breakStart: string | null;
+  breakEnd: string | null;
+  slots: Record<TimeClockPunchSlotKey, { punchedAt: Date } | null>;
+  nowMinutes: number;
+}): { status: BoardPresence; detail: string | null } {
+  const { dayType, slots, nowMinutes } = input;
+  const startHm = sliceHm(input.startTime);
+  const first = slots.ent1;
+  const firstHm = first ? brazilTimeHm(first.punchedAt) : null;
+  const onShift = Boolean(
+    (slots.ent2 && !slots.sai2) || (slots.ent1 && !slots.sai1 && !slots.ent2),
+  );
+  const hasSecondStretch = Boolean(sliceHm(input.breakStart) && sliceHm(input.breakEnd));
+  const closedOut = Boolean(slots.sai2);
+  const paused = Boolean(slots.ent1 && slots.sai1 && !slots.ent2 && !slots.sai2);
+
+  if (!dayType || dayType === ScheduleDayType.DAY_OFF) {
+    if (onShift) return { status: 'active', detail: firstHm ? `1º ponto: ${firstHm}` : null };
+    return { status: 'off', detail: null };
+  }
+  if (dayType === ScheduleDayType.VACATION) {
+    return { status: 'vacation', detail: null };
+  }
+  if (dayType === ScheduleDayType.HALF_DAY && !first) {
+    return { status: 'leave', detail: null };
+  }
+
+  if (onShift) return { status: 'active', detail: firstHm ? `1º ponto: ${firstHm}` : null };
+  if (paused) {
+    if (!hasSecondStretch) {
+      return { status: 'left', detail: firstHm ? `1º ponto: ${firstHm}` : null };
+    }
+    const endMin = parseHmToMinutes(sliceHm(input.endTime) ?? undefined);
+    if (endMin != null && nowMinutes > endMin + LATE_GRACE_MINUTES) {
+      return { status: 'left', detail: firstHm ? `1º ponto: ${firstHm}` : null };
+    }
+    return { status: 'break', detail: firstHm ? `1º ponto: ${firstHm}` : null };
+  }
+  if (closedOut || (first && slots.sai1)) {
+    return { status: 'left', detail: firstHm ? `1º ponto: ${firstHm}` : null };
+  }
+
+  const startMin = parseHmToMinutes(startHm ?? undefined);
+  if (startMin != null && nowMinutes > startMin + LATE_GRACE_MINUTES) {
+    return { status: 'late', detail: startHm ? `Previsto: ${startHm}` : 'Sem 1º ponto' };
+  }
+  return {
+    status: 'waiting',
+    detail: startHm ? `Entra às ${startHm}` : 'Sem 1º ponto',
+  };
 }
 
 const WEEKDAY_LABELS_MON = ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB', 'DOM'] as const;
@@ -1747,6 +1826,188 @@ export class SchedulesService {
       },
       take: 500,
     });
+  }
+
+  /**
+   * Painel do dia: uma pessoa por loja, com folga, atraso e 1º ponto.
+   * Quem está escalado aparece aceso; folga, férias e atestado ficam apagados.
+   */
+  async getTimeClockBoard(user: AuthUser, query: unknown) {
+    this.assertCanViewTimeClock(user);
+    const params = timeClockBoardQuerySchema.parse(query ?? {});
+    if (params.storeId) assertStoreAccess(user, params.storeId);
+
+    const orgWide = user.role === 'ORG_MASTER' || user.role === 'PLATFORM_ADMIN';
+    const stores = await this.prisma.store.findMany({
+      where: {
+        organizationId: user.organizationId,
+        active: true,
+        ...(params.storeId
+          ? { id: params.storeId }
+          : orgWide
+            ? {}
+            : { id: { in: user.storeIds } }),
+      },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+
+    const dateKey = todayDateKey(BR_TZ);
+    const emptyTotals = { employees: 0, onDuty: 0, active: 0, off: 0, late: 0 };
+    if (stores.length === 0) {
+      return {
+        date: dateKey,
+        updatedAt: new Date().toISOString(),
+        stores: [],
+        totals: emptyTotals,
+      };
+    }
+
+    const listed = await Promise.all(
+      stores.map(async (store) => ({
+        store,
+        collaborators: await this.listCollaborators(user, store.id, 'all'),
+      })),
+    );
+
+    const byUser = new Map<string, { collab: CollabRow; storeIds: string[] }>();
+    for (const row of listed) {
+      for (const collab of row.collaborators) {
+        const prev = byUser.get(collab.id);
+        if (!prev) {
+          byUser.set(collab.id, { collab, storeIds: [row.store.id] });
+        } else if (!prev.storeIds.includes(row.store.id)) {
+          prev.storeIds.push(row.store.id);
+        }
+      }
+    }
+
+    const userIds = [...byUser.keys()];
+    const { start: dayStart, end: dayEnd } = getBusinessDayBounds(dateKey, BR_TZ);
+    const nowMinutes = parseHmToMinutes(brazilTimeHm(new Date())) ?? 0;
+
+    const [entries, punches] = userIds.length === 0
+      ? [[], []]
+      : await Promise.all([
+          this.prisma.workScheduleEntry.findMany({
+            where: {
+              organizationId: user.organizationId,
+              userId: { in: userIds },
+              date: parseDateOnly(dateKey),
+            },
+            select: {
+              userId: true,
+              storeId: true,
+              dayType: true,
+              startTime: true,
+              endTime: true,
+              breakStart: true,
+              breakEnd: true,
+            },
+          }),
+          this.prisma.timeClockPunch.findMany({
+            where: {
+              organizationId: user.organizationId,
+              userId: { in: userIds },
+              punchedAt: { gte: dayStart, lt: dayEnd },
+            },
+            orderBy: { punchedAt: 'asc' },
+            select: { userId: true, type: true, punchedAt: true, slot: true },
+          }),
+        ]);
+
+    const entryByUser = new Map(entries.map((entry) => [entry.userId, entry]));
+    const punchesByUser = new Map<string, typeof punches>();
+    for (const punch of punches) {
+      const list = punchesByUser.get(punch.userId) ?? [];
+      list.push(punch);
+      punchesByUser.set(punch.userId, list);
+    }
+
+    const employeesByStore = new Map<string, Array<{
+      id: string;
+      name: string;
+      role: string;
+      roleLabel: string;
+      group: 'attendant' | 'driver';
+      status: BoardPresence;
+      statusLabel: string;
+      detail: string | null;
+    }>>();
+
+    for (const [userId, placed] of byUser) {
+      const entry = entryByUser.get(userId) ?? null;
+      const home = placed.storeIds.includes(entry?.storeId ?? '')
+        ? entry!.storeId
+        : placed.collab.defaultStoreId && placed.storeIds.includes(placed.collab.defaultStoreId)
+          ? placed.collab.defaultStoreId
+          : placed.storeIds[0];
+      const slots = resolveTimeClockSlotTimes(punchesByUser.get(userId) ?? []);
+      const presence = resolveBoardPresence({
+        dayType: entry?.dayType ?? null,
+        startTime: entry?.startTime ?? null,
+        endTime: entry?.endTime ?? null,
+        breakStart: entry?.breakStart ?? null,
+        breakEnd: entry?.breakEnd ?? null,
+        slots,
+        nowMinutes,
+      });
+      const group = placed.collab.role === UserRole.DELIVERER ? 'driver' : 'attendant';
+      const list = employeesByStore.get(home) ?? [];
+      list.push({
+        id: placed.collab.id,
+        name: placed.collab.name,
+        role: placed.collab.role,
+        roleLabel: ROLE_LABELS[placed.collab.role] ?? placed.collab.role,
+        group,
+        status: presence.status,
+        statusLabel: BOARD_STATUS_LABELS[presence.status],
+        detail: presence.detail,
+      });
+      employeesByStore.set(home, list);
+    }
+
+    const onRoster = new Set<BoardPresence>(['waiting', 'late', 'active', 'break', 'left']);
+    const offStatuses = new Set<BoardPresence>(['off', 'vacation', 'leave']);
+
+    const storeRows = stores.map((store) => {
+      const employees = (employeesByStore.get(store.id) ?? []).sort((a, b) => {
+        if (a.group !== b.group) return a.group === 'attendant' ? -1 : 1;
+        return a.name.localeCompare(b.name, 'pt-BR');
+      });
+      const onDuty = employees.filter((e) => onRoster.has(e.status)).length;
+      const active = employees.filter((e) => e.status === 'active' || e.status === 'break').length;
+      const off = employees.filter((e) => offStatuses.has(e.status)).length;
+      const late = employees.filter((e) => e.status === 'late').length;
+      const stillOpen = employees.some(
+        (e) => e.status === 'waiting' || e.status === 'late' || e.status === 'active' || e.status === 'break',
+      );
+      return {
+        id: store.id,
+        name: store.name,
+        open: stillOpen,
+        employees,
+        counts: { total: employees.length, onDuty, active, off, late },
+      };
+    });
+
+    const totals = storeRows.reduce(
+      (sum, store) => ({
+        employees: sum.employees + store.counts.total,
+        onDuty: sum.onDuty + store.counts.onDuty,
+        active: sum.active + store.counts.active,
+        off: sum.off + store.counts.off,
+        late: sum.late + store.counts.late,
+      }),
+      emptyTotals,
+    );
+
+    return {
+      date: dateKey,
+      updatedAt: new Date().toISOString(),
+      stores: storeRows,
+      totals,
+    };
   }
 
   /**
