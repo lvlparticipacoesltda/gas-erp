@@ -171,6 +171,39 @@ function EmployeeFigure({
   );
 }
 
+function RoleSide({
+  title,
+  people,
+  storeId,
+  onOpenReport,
+}: {
+  title: string;
+  people: BoardEmployee[];
+  storeId: string;
+  onOpenReport: (focus: { storeId: string; userId?: string }) => void;
+}) {
+  return (
+    <div className="min-w-0 flex-1">
+      <p className="mb-1 text-center text-xs font-bold uppercase tracking-wide text-brand">
+        {title}
+      </p>
+      {people.length === 0 ? (
+        <p className="py-6 text-center text-[11px] text-slate-400">Nenhum</p>
+      ) : (
+        <div className="flex flex-nowrap justify-center gap-0.5 overflow-x-auto">
+          {people.map((employee) => (
+            <EmployeeFigure
+              key={employee.id}
+              employee={employee}
+              onOpen={() => onOpenReport({ storeId, userId: employee.id })}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TimeClockBoard({
   storeId,
   onOpenReport,
@@ -306,6 +339,8 @@ export function TimeClockBoard({
 
       <div className="grid gap-4 xl:grid-cols-2">
         {data?.stores.map((store) => {
+          const attendants = store.employees.filter((employee) => employee.group === 'attendant');
+          const drivers = store.employees.filter((employee) => employee.group === 'driver');
           return (
             <article
               key={store.id}
@@ -352,14 +387,20 @@ export function TimeClockBoard({
                     Nenhum funcionário vinculado.
                   </p>
                 ) : (
-                  <div className="flex flex-nowrap gap-0.5 overflow-x-auto">
-                    {store.employees.map((employee) => (
-                      <EmployeeFigure
-                        key={employee.id}
-                        employee={employee}
-                        onOpen={() => onOpenReport({ storeId: store.id, userId: employee.id })}
-                      />
-                    ))}
+                  <div className="flex items-stretch">
+                    <RoleSide
+                      title="Atendentes"
+                      people={attendants}
+                      storeId={store.id}
+                      onOpenReport={onOpenReport}
+                    />
+                    <div className="mx-1 w-px shrink-0 self-stretch bg-slate-200" />
+                    <RoleSide
+                      title="Motoristas"
+                      people={drivers}
+                      storeId={store.id}
+                      onOpenReport={onOpenReport}
+                    />
                   </div>
                 )}
               </div>
