@@ -134,9 +134,7 @@ export function TimeClockLogPanel({
   const [storeId, setStoreId] = useState(
     fixedStoreId ?? visibleStores[0]?.id ?? stores?.[0]?.id ?? '',
   );
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>(
-    showRoleTabs ? 'deliverers' : 'all',
-  );
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [userId, setUserId] = useState('');
   const [data, setData] = useState<CardsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -156,8 +154,6 @@ export function TimeClockLogPanel({
     userName: string;
     date: string;
   } | null>(null);
-  /** Índice do colaborador exibido — a tela mostra um cartão por vez. */
-  const [cardIndex, setCardIndex] = useState(0);
 
   useEffect(() => {
     if (fixedStoreId) setStoreId(fixedStoreId);
@@ -207,13 +203,6 @@ export function TimeClockLogPanel({
       .map((c) => [c.header.userId, c.header.userName] as const)
       .sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
   }, [cards]);
-
-  // Trocar de filtro pode encurtar a lista; volta para o primeiro cartão.
-  useEffect(() => {
-    setCardIndex(0);
-  }, [storeId, year, month, roleFilter, userId]);
-
-  const currentCard = cards[Math.min(cardIndex, Math.max(0, cards.length - 1))] ?? null;
 
   function shiftMonth(delta: number) {
     const d = new Date(year, month - 1 + delta, 1);
@@ -438,10 +427,11 @@ export function TimeClockLogPanel({
         </FilterField>
 
         {showRoleTabs ? (
-          <FilterField label="Colaboradores">
+          <FilterField label="Perfil">
             <div className="flex gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
               {(
                 [
+                  ['all', 'Todos'],
                   ['deliverers', 'Entregadores'],
                   ['attendants', 'Atendentes'],
                 ] as const
@@ -501,88 +491,58 @@ export function TimeClockLogPanel({
             {cards.length} {cards.length === 1 ? 'cartão' : 'cartões'}
           </div>
 
-          {cards.length === 0 || !currentCard ? (
+          {cards.length === 0 ? (
             <Card className="p-8 text-center text-sm text-slate-500">
               Nenhum colaborador encontrado para os filtros selecionados.
             </Card>
           ) : (
-            <Card className="p-3">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900">
-                    {currentCard.header.userName}
+            <div className="space-y-6">
+              {cards.map((card) => (
+                <Card key={card.header.userId} className="p-3">
+                  <div className="overflow-x-auto">
+                    <TimeClockCardView
+                      card={card}
+                      year={year}
+                      month={month}
+                      editable={canEdit}
+                      savingKey={savingKey}
+                      showStatusColumn
+                      onPunchEdit={
+                        canEdit
+                          ? ({ date, slot, slots }) =>
+                              saveDayPunches(card.header.userId, date, slot, slots)
+                          : undefined
+                      }
+                      onExtrasEdit={
+                        canEdit
+                          ? ({ date, extraDiurnaMinutes, extraNoturnaMinutes }) =>
+                              saveDayExtras(
+                                card.header.userId,
+                                date,
+                                extraDiurnaMinutes,
+                                extraNoturnaMinutes,
+                              )
+                          : undefined
+                      }
+                      onViewPhotos={(date) =>
+                        void openDayPhotos(
+                          card.header.userId,
+                          card.header.userName,
+                          date,
+                        )
+                      }
+                      onAddJustification={(date) =>
+                        setJustificationModal({
+                          userId: card.header.userId,
+                          userName: card.header.userName,
+                          date,
+                        })
+                      }
+                    />
                   </div>
-                  <div className="text-xs text-slate-500">
-                    {currentCard.header.jobTitle || currentCard.header.roleLabel}
-                  </div>
-                </div>
-                {cards.length > 1 ? (
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={cardIndex === 0}
-                      onClick={() => setCardIndex((i) => Math.max(0, i - 1))}
-                    >
-                      ‹
-                    </Button>
-                    <span className="min-w-[80px] text-center text-sm text-slate-600 tabular-nums">
-                      {cardIndex + 1} de {cards.length}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={cardIndex >= cards.length - 1}
-                      onClick={() => setCardIndex((i) => Math.min(cards.length - 1, i + 1))}
-                    >
-                      ›
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="overflow-x-auto">
-                <TimeClockCardView
-                  card={currentCard}
-                  year={year}
-                  month={month}
-                  editable={canEdit}
-                  savingKey={savingKey}
-                  showStatusColumn
-                  onPunchEdit={
-                    canEdit
-                      ? ({ date, slot, slots }) =>
-                          saveDayPunches(currentCard.header.userId, date, slot, slots)
-                      : undefined
-                  }
-                  onExtrasEdit={
-                    canEdit
-                      ? ({ date, extraDiurnaMinutes, extraNoturnaMinutes }) =>
-                          saveDayExtras(
-                            currentCard.header.userId,
-                            date,
-                            extraDiurnaMinutes,
-                            extraNoturnaMinutes,
-                          )
-                      : undefined
-                  }
-                  onViewPhotos={(date) =>
-                    void openDayPhotos(
-                      currentCard.header.userId,
-                      currentCard.header.userName,
-                      date,
-                    )
-                  }
-                  onAddJustification={(date) =>
-                    setJustificationModal({
-                      userId: currentCard.header.userId,
-                      userName: currentCard.header.userName,
-                      date,
-                    })
-                  }
-                />
-              </div>
-            </Card>
+                </Card>
+              ))}
+            </div>
           )}
         </div>
       )}

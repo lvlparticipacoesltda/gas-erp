@@ -37,6 +37,7 @@ export default function StoreTimeClockLogPage() {
       <TimeClockLogPanel
         user={user}
         storeId={storeId}
+        showRoleTabs
         backHref={`/store/${storeId}/schedules`}
       />
     </>
