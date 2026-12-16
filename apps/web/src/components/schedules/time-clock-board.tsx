@@ -44,8 +44,6 @@ type BoardResponse = {
   totals: { employees: number; onDuty: number; active: number; off: number; late: number };
 };
 
-const LIT: BoardStatus[] = ['waiting', 'late', 'active', 'break'];
-
 /** Arquivo em public/time-clock/avatars/{papel}/{sexo}/{status}.png */
 const AVATAR_FILE: Record<BoardStatus, string> = {
   active: 'ativo',
@@ -133,7 +131,6 @@ function EmployeeFigure({
   employee: BoardEmployee;
   onOpen: () => void;
 }) {
-  const lit = LIT.includes(employee.status);
   const label = personLabel(employee.name);
   const [photoFailed, setPhotoFailed] = useState(false);
   const src = avatarSrc(employee);
@@ -147,38 +144,21 @@ function EmployeeFigure({
       type="button"
       onClick={onOpen}
       title={`${employee.name} · ${employee.roleLabel} · ${employee.statusLabel}${employee.detail ? ` · ${employee.detail}` : ''}`}
-      className={cn(
-        'flex w-[104px] flex-col items-center gap-1 rounded-2xl px-1 py-2 text-center transition',
-        'hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand',
-        lit ? 'opacity-100' : 'opacity-60',
-      )}
+      className="flex w-[104px] flex-col items-center gap-1 rounded-2xl px-1 py-2 text-center transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
     >
-      <span
-        className={cn(
-          'relative rounded-full',
-          employee.status === 'active' && 'shadow-[0_0_0_3px_#34d399]',
-          employee.status === 'break' && 'shadow-[0_0_0_3px_#7dd3fc]',
-          employee.status === 'late' && 'shadow-[0_0_0_3px_#fbbf24]',
-          employee.status === 'waiting' && 'shadow-[0_0_0_3px_#fdba74]',
-        )}
-      >
+      <span className="grid h-16 w-16 place-items-center">
         {photoFailed ? (
           <PersonGlyph group={employee.group} status={employee.status} />
         ) : (
+          // O anel e o selo já estão na arte. Sem recorte, para o selo do canto não ser cortado.
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={src}
             alt=""
-            className="h-16 w-16 rounded-full object-cover"
+            className="h-16 w-16 object-contain"
             onError={() => setPhotoFailed(true)}
           />
         )}
-        {employee.status === 'active' ? (
-          <span className="absolute right-0 top-0 h-3.5 w-3.5 rounded-full border-2 border-white bg-emerald-500" />
-        ) : null}
-        {employee.status === 'late' ? (
-          <span className="absolute right-0 top-0 h-3.5 w-3.5 rounded-full border-2 border-white bg-amber-500" />
-        ) : null}
       </span>
       <span className="line-clamp-2 min-h-[2rem] text-[11px] font-semibold leading-tight text-coal">
         {label}
