@@ -80,6 +80,7 @@ export class DeliverersService {
         pis: true,
         admittedAt: true,
         jobTitle: true,
+        gender: true,
       },
     },
     stores: { include: { store: true } },
@@ -759,6 +760,7 @@ export class DeliverersService {
       pis?: string | null;
       admittedAt?: string | null;
       jobTitle?: string | null;
+      gender?: 'FEMALE' | 'MALE' | null;
     },
   ): Promise<string> {
     const email = data.email!;
@@ -781,6 +783,7 @@ export class DeliverersService {
         pis: data.pis ?? undefined,
         admittedAt: data.admittedAt ? new Date(`${data.admittedAt}T12:00:00.000Z`) : undefined,
         jobTitle: data.jobTitle ?? undefined,
+        gender: data.gender ?? undefined,
         role: 'DELIVERER',
         active: true,
         userStores: { create: data.storeIds.map((storeId) => ({ storeId })) },
@@ -811,7 +814,8 @@ export class DeliverersService {
         || data.cpf !== undefined
         || data.pis !== undefined
         || data.admittedAt !== undefined
-        || data.jobTitle !== undefined;
+        || data.jobTitle !== undefined
+        || data.gender !== undefined;
       if (restricted) {
         throw new ForbiddenException('Atendentes só podem alterar a disponibilidade do entregador');
       }
@@ -876,7 +880,8 @@ export class DeliverersService {
       || data.cpf !== undefined
       || data.pis !== undefined
       || data.admittedAt !== undefined
-      || data.jobTitle !== undefined;
+      || data.jobTitle !== undefined
+      || data.gender !== undefined;
 
     const nextStatus =
       data.active === false
@@ -969,6 +974,7 @@ export class DeliverersService {
                 }
               : {}),
             ...(data.jobTitle !== undefined ? { jobTitle: data.jobTitle ?? null } : {}),
+            ...(data.gender !== undefined ? { gender: data.gender ?? null } : {}),
           },
         });
       }

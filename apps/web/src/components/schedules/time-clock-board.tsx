@@ -22,6 +22,7 @@ type BoardEmployee = {
   name: string;
   role: string;
   roleLabel: string;
+  gender: 'FEMALE' | 'MALE' | null;
   group: 'attendant' | 'driver';
   status: BoardStatus;
   statusLabel: string;
@@ -44,6 +45,24 @@ type BoardResponse = {
 };
 
 const LIT: BoardStatus[] = ['waiting', 'late', 'active', 'break'];
+
+/** Arquivo em public/time-clock/avatars/{papel}/{sexo}/{status}.png */
+const AVATAR_FILE: Record<BoardStatus, string> = {
+  active: 'ativo',
+  waiting: 'aguardando',
+  late: 'atrasado',
+  break: 'intervalo',
+  left: 'encerrou',
+  off: 'folga',
+  vacation: 'ferias',
+  leave: 'atestado',
+};
+
+function avatarSrc(employee: BoardEmployee): string {
+  const role = employee.group === 'driver' ? 'entregador' : 'atendente';
+  const gender = employee.gender === 'FEMALE' ? 'feminino' : 'masculino';
+  return `/time-clock/avatars/${role}/${gender}/${AVATAR_FILE[employee.status]}.png`;
+}
 
 const PILL: Record<BoardStatus, string> = {
   active: 'bg-emerald-100 text-emerald-800',
@@ -116,6 +135,13 @@ function EmployeeFigure({
 }) {
   const lit = LIT.includes(employee.status);
   const label = personLabel(employee.name);
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const src = avatarSrc(employee);
+
+  useEffect(() => {
+    setPhotoFailed(false);
+  }, [src]);
+
   return (
     <button
       type="button"
@@ -136,7 +162,17 @@ function EmployeeFigure({
           employee.status === 'waiting' && 'shadow-[0_0_0_3px_#fdba74]',
         )}
       >
-        <PersonGlyph group={employee.group} status={employee.status} />
+        {photoFailed ? (
+          <PersonGlyph group={employee.group} status={employee.status} />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={src}
+            alt=""
+            className="h-16 w-16 rounded-full object-cover"
+            onError={() => setPhotoFailed(true)}
+          />
+        )}
         {employee.status === 'active' ? (
           <span className="absolute right-0 top-0 h-3.5 w-3.5 rounded-full border-2 border-white bg-emerald-500" />
         ) : null}
@@ -267,6 +303,55 @@ export function TimeClockBoard({
 
       {error ? <Alert>{error}</Alert> : null}
 
+      {totals ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Total da rede
+              </div>
+              <div className="mt-1 text-2xl font-bold text-coal">{totals.employees}</div>
+              <div className="text-xs text-slate-500">funcionários</div>
+            </div>
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Em atividade
+              </div>
+              <div className="mt-1 text-2xl font-bold text-emerald-700">
+                {totals.active}
+                <span className="ml-2 text-sm font-semibold text-emerald-600">{activeShare}%</span>
+              </div>
+              <div className="text-xs text-slate-500">com o ponto aberto</div>
+            </div>
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Na escala hoje
+              </div>
+              <div className="mt-1 text-2xl font-bold text-coal">{totals.onDuty}</div>
+              <div className="text-xs text-slate-500">incluindo quem ainda não chegou</div>
+            </div>
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Folga e atrasos
+              </div>
+              <div className="mt-1 text-2xl font-bold text-coal">
+                {totals.off}
+                <span className="ml-3 text-lg font-semibold text-amber-700">{totals.late}</span>
+              </div>
+              <div className="text-xs text-slate-500">de folga · atrasados sem 1º ponto</div>
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-600">
+            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.active)}>Em atividade</span>
+            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.late)}>Atrasado</span>
+            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.waiting)}>Aguardando</span>
+            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.break)}>Intervalo</span>
+            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.left)}>Encerrou</span>
+            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.off)}>Folga</span>
+          </div>
+        </section>
+      ) : null}
+
       {data && data.stores.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
           Nenhuma unidade ativa para exibir.
@@ -366,55 +451,6 @@ export function TimeClockBoard({
           );
         })}
       </div>
-
-      {totals ? (
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Total da rede
-              </div>
-              <div className="mt-1 text-2xl font-bold text-coal">{totals.employees}</div>
-              <div className="text-xs text-slate-500">funcionários</div>
-            </div>
-            <div>
-              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Em atividade
-              </div>
-              <div className="mt-1 text-2xl font-bold text-emerald-700">
-                {totals.active}
-                <span className="ml-2 text-sm font-semibold text-emerald-600">{activeShare}%</span>
-              </div>
-              <div className="text-xs text-slate-500">com o ponto aberto</div>
-            </div>
-            <div>
-              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Na escala hoje
-              </div>
-              <div className="mt-1 text-2xl font-bold text-coal">{totals.onDuty}</div>
-              <div className="text-xs text-slate-500">incluindo quem ainda não chegou</div>
-            </div>
-            <div>
-              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Folga e atrasos
-              </div>
-              <div className="mt-1 text-2xl font-bold text-coal">
-                {totals.off}
-                <span className="ml-3 text-lg font-semibold text-amber-700">{totals.late}</span>
-              </div>
-              <div className="text-xs text-slate-500">de folga · atrasados sem 1º ponto</div>
-            </div>
-          </div>
-          <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-600">
-            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.active)}>Em atividade</span>
-            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.late)}>Atrasado</span>
-            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.waiting)}>Aguardando</span>
-            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.break)}>Intervalo</span>
-            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.left)}>Encerrou</span>
-            <span className={cn('rounded-full px-2 py-0.5 font-semibold', PILL.off)}>Folga</span>
-          </div>
-        </section>
-      ) : null}
     </div>
   );
 }

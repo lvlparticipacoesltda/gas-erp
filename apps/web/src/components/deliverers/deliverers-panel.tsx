@@ -39,6 +39,7 @@ export interface DelivererRow {
     pis?: string | null;
     admittedAt?: string | null;
     jobTitle?: string | null;
+    gender?: 'FEMALE' | 'MALE' | null;
   };
   stores: DelivererStoreLink[];
 }
@@ -70,6 +71,7 @@ const emptyCreateForm = {
   pis: '',
   admittedAt: '',
   jobTitle: '',
+  gender: '',
 };
 
 type DeliverersPanelProps = {
@@ -213,6 +215,7 @@ export function DeliverersPanel({ storeId, showStoreFilter = false }: Deliverers
             pis: createForm.pis || undefined,
             admittedAt: createForm.admittedAt || undefined,
             jobTitle: createForm.jobTitle || undefined,
+            gender: createForm.gender || undefined,
             storeIds: [...createStores],
             defaultStoreId: createDefaultStoreId,
           }),
@@ -499,6 +502,17 @@ export function DeliverersPanel({ storeId, showStoreFilter = false }: Deliverers
                 placeholder="Opcional"
               />
             </div>
+            <div>
+              <Label>Sexo</Label>
+              <Select
+                value={createForm.gender}
+                onChange={(e) => setCreateForm({ ...createForm, gender: e.target.value })}
+              >
+                <option value="">Não informado</option>
+                <option value="FEMALE">Feminino</option>
+                <option value="MALE">Masculino</option>
+              </Select>
+            </div>
           </div>
           <div>
             <Label>Senha inicial</Label>
@@ -622,6 +636,7 @@ function EditDelivererModal({
   const [pis, setPis] = useState(deliverer.user.pis ?? '');
   const [admittedAt, setAdmittedAt] = useState(toDateInputValue(deliverer.user.admittedAt));
   const [jobTitle, setJobTitle] = useState(deliverer.user.jobTitle ?? '');
+  const [gender, setGender] = useState(deliverer.user.gender ?? '');
   const [status, setStatus] = useState(deliverer.status);
   const [active, setActive] = useState(deliverer.user.active);
   const [saving, setSaving] = useState(false);
@@ -707,6 +722,7 @@ function EditDelivererModal({
             pis: pis || null,
             admittedAt: admittedAt || null,
             jobTitle: jobTitle || null,
+            gender: gender || null,
             storeIds: [...selected],
             defaultStoreId,
             status,
@@ -765,6 +781,14 @@ function EditDelivererModal({
           <div>
             <Label>Cargo</Label>
             <Input value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} placeholder="Opcional" />
+          </div>
+          <div>
+            <Label>Sexo</Label>
+            <Select value={gender} onChange={(e) => setGender(e.target.value)}>
+              <option value="">Não informado</option>
+              <option value="FEMALE">Feminino</option>
+              <option value="MALE">Masculino</option>
+            </Select>
           </div>
         </div>
         <div>

@@ -32,6 +32,7 @@ interface UserRow {
   pis?: string | null;
   admittedAt?: string | null;
   jobTitle?: string | null;
+  gender?: 'FEMALE' | 'MALE' | null;
   userStores: { store: { id: string; name: string } }[];
 }
 
@@ -72,6 +73,7 @@ const emptyCreate = {
   pis: '',
   admittedAt: '',
   jobTitle: '',
+  gender: '',
 };
 
 const emptyFilters = {
@@ -103,6 +105,7 @@ export default function MasterUsersPage() {
     pis: '',
     admittedAt: '',
     jobTitle: '',
+    gender: '',
   });
   const [formError, setFormError] = useState('');
   const confirm = useConfirm();
@@ -185,6 +188,7 @@ export default function MasterUsersPage() {
       pis: user.pis ?? '',
       admittedAt: toDateInputValue(user.admittedAt),
       jobTitle: user.jobTitle ?? '',
+      gender: user.gender ?? '',
     });
     setModal('edit');
   }
@@ -226,6 +230,7 @@ export default function MasterUsersPage() {
             pis: form.pis || undefined,
             admittedAt: form.admittedAt || undefined,
             jobTitle: form.jobTitle || undefined,
+            gender: form.gender || undefined,
           }),
         },
         getToken(),
@@ -329,6 +334,7 @@ export default function MasterUsersPage() {
       pis: editForm.pis || null,
       admittedAt: editForm.admittedAt || null,
       jobTitle: editForm.jobTitle || null,
+      gender: editForm.gender || null,
     };
     if (editForm.password) payload.password = editForm.password;
     setSaving(true);
@@ -533,6 +539,20 @@ export default function MasterUsersPage() {
                 placeholder="Opcional"
               />
             </div>
+            <div>
+              <Label>Sexo</Label>
+              <Select
+                value={form.gender}
+                onChange={(e) => setForm({ ...form, gender: e.target.value })}
+              >
+                <option value="">Não informado</option>
+                <option value="FEMALE">Feminino</option>
+                <option value="MALE">Masculino</option>
+              </Select>
+              <p className="mt-1 text-xs text-slate-500">
+                Define o personagem no painel de ponto.
+              </p>
+            </div>
           </div>
           <div>
             <Label>Papel</Label>
@@ -639,6 +659,20 @@ export default function MasterUsersPage() {
                 onChange={(e) => setEditForm({ ...editForm, jobTitle: e.target.value })}
                 placeholder="Opcional"
               />
+            </div>
+            <div>
+              <Label>Sexo</Label>
+              <Select
+                value={editForm.gender}
+                onChange={(e) => setEditForm({ ...editForm, gender: e.target.value })}
+              >
+                <option value="">Não informado</option>
+                <option value="FEMALE">Feminino</option>
+                <option value="MALE">Masculino</option>
+              </Select>
+              <p className="mt-1 text-xs text-slate-500">
+                Define o personagem no painel de ponto.
+              </p>
             </div>
           </div>
           <div>

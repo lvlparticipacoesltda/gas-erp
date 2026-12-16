@@ -93,6 +93,7 @@ export class UsersService {
         pis: data.pis,
         admittedAt: data.admittedAt ? new Date(`${data.admittedAt}T12:00:00.000Z`) : undefined,
         jobTitle: data.jobTitle ?? undefined,
+        gender: data.gender ?? undefined,
         role: data.role,
         active: data.active ?? true,
         permissions: data.permissions ?? [],
@@ -147,6 +148,7 @@ export class UsersService {
           ? { admittedAt: data.admittedAt ? new Date(`${data.admittedAt}T12:00:00.000Z`) : null }
           : {}),
         ...(data.jobTitle !== undefined ? { jobTitle: data.jobTitle ?? null } : {}),
+        ...(data.gender !== undefined ? { gender: data.gender ?? null } : {}),
         role: data.role,
         active: data.active,
         permissions: data.permissions,

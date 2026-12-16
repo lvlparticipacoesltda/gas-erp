@@ -361,6 +361,7 @@ type CollabRow = {
   pis: string | null;
   admittedAt: Date | null;
   jobTitle: string | null;
+  gender: 'FEMALE' | 'MALE' | null;
   /** Unidade padrão (entregadores); usado em Escalas / Horários. */
   defaultStoreId: string | null;
   stores: Array<{ id: string; name: string }>;
@@ -375,6 +376,7 @@ const collaboratorSelect = {
   pis: true,
   admittedAt: true,
   jobTitle: true,
+  gender: true,
   userStores: {
     select: { store: { select: { id: true, name: true } } },
   },
@@ -432,6 +434,7 @@ function toCollabRow(
     pis: string | null;
     admittedAt: Date | null;
     jobTitle: string | null;
+    gender: 'FEMALE' | 'MALE' | null;
     userStores: Array<{ store: { id: string; name: string } }>;
     deliverer: {
       defaultStoreId: string | null;
@@ -452,6 +455,7 @@ function toCollabRow(
     pis: row.pis,
     admittedAt: row.admittedAt,
     jobTitle: row.jobTitle,
+    gender: row.gender,
     defaultStoreId: effectiveDefaultStoreId(row),
     stores: mapCollaboratorStores(row),
   };
@@ -1929,6 +1933,7 @@ export class SchedulesService {
       name: string;
       role: string;
       roleLabel: string;
+      gender: 'FEMALE' | 'MALE' | null;
       group: 'attendant' | 'driver';
       status: BoardPresence;
       statusLabel: string;
@@ -1959,6 +1964,7 @@ export class SchedulesService {
         name: placed.collab.name,
         role: placed.collab.role,
         roleLabel: ROLE_LABELS[placed.collab.role] ?? placed.collab.role,
+        gender: placed.collab.gender,
         group,
         status: presence.status,
         statusLabel: BOARD_STATUS_LABELS[presence.status],

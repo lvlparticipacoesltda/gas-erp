@@ -26,7 +26,20 @@ export const userHrFieldsSchema = z.object({
     if (value === null || value === '') return null;
     return value;
   }, z.string().max(120).optional().nullable()),
+  /** Personagem do painel de ponto. Vazio limpa o campo. */
+  gender: z.preprocess((value) => {
+    if (value === undefined) return undefined;
+    if (value === null || value === '') return null;
+    return value;
+  }, z.enum(['FEMALE', 'MALE']).optional().nullable()),
 });
+
+export const PERSON_GENDERS = ['FEMALE', 'MALE'] as const;
+export type PersonGender = (typeof PERSON_GENDERS)[number];
+export const PERSON_GENDER_LABELS: Record<PersonGender, string> = {
+  FEMALE: 'Feminino',
+  MALE: 'Masculino',
+};
 
 export const createUserSchema = z.object({
   email: z.string().email(),
