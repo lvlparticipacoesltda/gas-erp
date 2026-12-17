@@ -241,6 +241,26 @@ function formatPrevistoFromSchedule(entry: {
   return '—';
 }
 
+/** Horário previsto do dia, curto, para o card do painel. Folga e férias ficam sem marca. */
+function formatBoardSchedule(entry: {
+  dayType: ScheduleDayType;
+  startTime: string | null;
+  endTime: string | null;
+  breakStart: string | null;
+  breakEnd: string | null;
+} | null): string | null {
+  if (!entry || isNonWorkingScheduleDay(entry.dayType)) return null;
+  const start = sliceHm(entry.startTime);
+  const end = sliceHm(entry.endTime);
+  const breakStart = sliceHm(entry.breakStart);
+  const breakEnd = sliceHm(entry.breakEnd);
+  if (start && end && breakStart && breakEnd) {
+    return `${start}–${breakStart} · ${breakEnd}–${end}`;
+  }
+  if (start && end) return `${start}–${end}`;
+  return null;
+}
+
 function scheduleSlotsFromEntry(entry: {
   dayType: ScheduleDayType;
   startTime: string | null;
@@ -1938,6 +1958,8 @@ export class SchedulesService {
       status: BoardPresence;
       statusLabel: string;
       detail: string | null;
+      schedule: string | null;
+      punches: { ent1: string | null; sai1: string | null; ent2: string | null; sai2: string | null };
     }>>();
 
     for (const [userId, placed] of byUser) {
@@ -1948,6 +1970,7 @@ export class SchedulesService {
           ? placed.collab.defaultStoreId
           : placed.storeIds[0];
       const slots = resolveTimeClockSlotTimes(punchesByUser.get(userId) ?? []);
+      const punchHm = (slot: { punchedAt: Date } | null) => (slot ? brazilTimeHm(slot.punchedAt) : null);
       const presence = resolveBoardPresence({
         dayType: entry?.dayType ?? null,
         startTime: entry?.startTime ?? null,
@@ -1969,6 +1992,13 @@ export class SchedulesService {
         status: presence.status,
         statusLabel: BOARD_STATUS_LABELS[presence.status],
         detail: presence.detail,
+        schedule: formatBoardSchedule(entry),
+        punches: {
+          ent1: punchHm(slots.ent1),
+          sai1: punchHm(slots.sai1),
+          ent2: punchHm(slots.ent2),
+          sai2: punchHm(slots.sai2),
+        },
       });
       employeesByStore.set(home, list);
     }

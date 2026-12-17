@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronRight, RefreshCw, Store, Users } from 'lucide-react';
+import { ChevronRight, Clock, RefreshCw, Store, Users } from 'lucide-react';
 import { api, getToken } from '@/lib/api';
 import { Alert, Button } from '@/components/ui';
 import { PageLoader } from '@/components/brand-loader';
@@ -27,6 +27,9 @@ type BoardEmployee = {
   status: BoardStatus;
   statusLabel: string;
   detail: string | null;
+  /** Horário previsto do dia, ex.: "08:00–12:00 · 13:00–18:00". */
+  schedule?: string | null;
+  punches?: { ent1: string | null; sai1: string | null; ent2: string | null; sai2: string | null };
 };
 
 type BoardStore = {
@@ -124,6 +127,21 @@ function PersonGlyph({
   );
 }
 
+const EMPTY_PUNCHES = { ent1: null, sai1: null, ent2: null, sai2: null };
+
+/** Saída que encerrou o dia: SAÍ.2, ou SAÍ.1 quando não houve segundo turno. */
+function closingPunch(employee: BoardEmployee): string | null {
+  if (employee.status !== 'left') return null;
+  const punches = employee.punches ?? EMPTY_PUNCHES;
+  return punches.sai2 ?? punches.sai1;
+}
+
+function statusCaption(employee: BoardEmployee): string {
+  const closedAt = closingPunch(employee);
+  if (closedAt) return `Encerrou às ${closedAt}`;
+  return employee.statusLabel;
+}
+
 function EmployeeFigure({
   employee,
   onOpen,
@@ -134,17 +152,44 @@ function EmployeeFigure({
   const label = personLabel(employee.name);
   const [photoFailed, setPhotoFailed] = useState(false);
   const src = avatarSrc(employee);
+  const punches = employee.punches ?? EMPTY_PUNCHES;
+  const closedAt = closingPunch(employee);
+  const caption = statusCaption(employee);
+  const punchLines = [
+    punches.ent1 ? { key: 'ent1', text: `1º ${punches.ent1}`, hot: false } : null,
+    punches.sai1 && punches.sai1 !== closedAt
+      ? { key: 'sai1', text: `Saí.1 ${punches.sai1}`, hot: true }
+      : null,
+    punches.ent2 ? { key: 'ent2', text: `Ent.2 ${punches.ent2}`, hot: true } : null,
+    punches.sai2 && punches.sai2 !== closedAt
+      ? { key: 'sai2', text: `Saí.2 ${punches.sai2}`, hot: false }
+      : null,
+  ].filter((line): line is { key: string; text: string; hot: boolean } => line != null);
 
   useEffect(() => {
     setPhotoFailed(false);
   }, [src]);
 
+  const title = [
+    employee.name,
+    employee.roleLabel,
+    caption,
+    employee.schedule ? `Escala ${employee.schedule}` : null,
+    punches.ent1 ? `ENT.1 ${punches.ent1}` : null,
+    punches.sai1 ? `SAÍ.1 ${punches.sai1}` : null,
+    punches.ent2 ? `ENT.2 ${punches.ent2}` : null,
+    punches.sai2 ? `SAÍ.2 ${punches.sai2}` : null,
+    !punches.ent1 && employee.detail ? employee.detail : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <button
       type="button"
       onClick={onOpen}
-      title={`${employee.name} · ${employee.roleLabel} · ${employee.statusLabel}${employee.detail ? ` · ${employee.detail}` : ''}`}
-      className="flex w-[88px] shrink-0 flex-col items-center gap-1 rounded-2xl px-0.5 py-1 text-center transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+      title={title}
+      className="flex w-[116px] shrink-0 flex-col items-center gap-1 rounded-2xl px-0.5 py-1 text-center transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
     >
       <span className="grid h-16 w-16 place-items-center">
         {photoFailed ? (
@@ -163,10 +208,33 @@ function EmployeeFigure({
       <span className="line-clamp-2 min-h-[2rem] text-[11px] font-semibold leading-tight text-coal">
         {label}
       </span>
-      <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold', PILL[employee.status])}>
-        {employee.statusLabel}
+      {employee.schedule ? (
+        <span
+          className="inline-flex max-w-full items-center justify-center gap-0.5 rounded border border-dashed border-slate-300 px-1 py-0.5 text-[9px] font-semibold leading-tight text-slate-600"
+          title="Horário previsto"
+        >
+          <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden />
+          {employee.schedule}
+        </span>
+      ) : null}
+      <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-tight', PILL[employee.status])}>
+        {caption}
       </span>
-      <span className="min-h-[14px] text-[10px] text-slate-500">{employee.detail ?? '—'}</span>
+      {punchLines.length > 0 ? (
+        punchLines.map((line) => (
+          <span
+            key={line.key}
+            className={cn(
+              'text-[10px] leading-tight',
+              line.hot ? 'font-semibold text-brand' : 'text-slate-500',
+            )}
+          >
+            {line.text}
+          </span>
+        ))
+      ) : (
+        <span className="min-h-[14px] text-[10px] text-slate-500">{employee.detail ?? '—'}</span>
+      )}
     </button>
   );
 }
