@@ -142,6 +142,15 @@ function statusCaption(employee: BoardEmployee): string {
   return employee.statusLabel;
 }
 
+/** Entrada e saída, mesmo se a API ainda mandar o intervalo no meio. */
+function scheduleMark(schedule: string): string {
+  const times = schedule.match(/\d{1,2}:\d{2}/g);
+  if (!times?.length) return schedule;
+  const start = times[0];
+  const end = times[times.length - 1];
+  return start === end ? start : `${start} - ${end}`;
+}
+
 function EmployeeFigure({
   employee,
   onOpen,
@@ -155,6 +164,7 @@ function EmployeeFigure({
   const punches = employee.punches ?? EMPTY_PUNCHES;
   const closedAt = closingPunch(employee);
   const caption = statusCaption(employee);
+  const schedule = employee.schedule ? scheduleMark(employee.schedule) : null;
   const punchLines = [
     punches.ent1 ? { key: 'ent1', text: `1º ${punches.ent1}`, hot: false } : null,
     punches.sai1 && punches.sai1 !== closedAt
@@ -174,7 +184,7 @@ function EmployeeFigure({
     employee.name,
     employee.roleLabel,
     caption,
-    employee.schedule ? `Escala ${employee.schedule}` : null,
+    schedule ? `Escala ${schedule}` : null,
     punches.ent1 ? `ENT.1 ${punches.ent1}` : null,
     punches.sai1 ? `SAÍ.1 ${punches.sai1}` : null,
     punches.ent2 ? `ENT.2 ${punches.ent2}` : null,
@@ -189,7 +199,7 @@ function EmployeeFigure({
       type="button"
       onClick={onOpen}
       title={title}
-      className="flex w-[92px] shrink-0 flex-col items-center gap-1 rounded-2xl px-0.5 py-1 text-center transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+      className="flex w-[108px] shrink-0 flex-col items-center gap-1 rounded-2xl px-0.5 py-1 text-center transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
     >
       <span className="grid h-16 w-16 place-items-center">
         {photoFailed ? (
@@ -208,12 +218,12 @@ function EmployeeFigure({
       <span className="line-clamp-2 min-h-[2rem] text-[11px] font-semibold leading-tight text-coal">
         {label}
       </span>
-      {employee.schedule ? (
+      {schedule ? (
         <span
-          className="whitespace-nowrap rounded border border-dashed border-slate-300 px-1 py-0.5 text-[10px] font-semibold leading-tight text-slate-600"
+          className="block w-full rounded border border-dashed border-slate-300 px-1 py-0.5 text-center text-[10px] font-semibold leading-tight text-slate-600"
           title="Horário previsto"
         >
-          {employee.schedule}
+          {schedule}
         </span>
       ) : null}
       <span className={cn('max-w-full rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold leading-tight', PILL[employee.status])}>
