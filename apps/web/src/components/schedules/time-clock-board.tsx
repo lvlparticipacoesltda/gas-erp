@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronRight, Clock, RefreshCw, Store, Users } from 'lucide-react';
+import { ChevronRight, RefreshCw, Store, Users } from 'lucide-react';
 import { api, getToken } from '@/lib/api';
 import { Alert, Button } from '@/components/ui';
 import { PageLoader } from '@/components/brand-loader';
@@ -27,7 +27,7 @@ type BoardEmployee = {
   status: BoardStatus;
   statusLabel: string;
   detail: string | null;
-  /** Horário previsto do dia, ex.: "08:00–12:00 · 13:00–18:00". */
+  /** Entrada e saída previstas, ex.: "08:00 - 20:00". */
   schedule?: string | null;
   punches?: { ent1: string | null; sai1: string | null; ent2: string | null; sai2: string | null };
 };
@@ -189,7 +189,7 @@ function EmployeeFigure({
       type="button"
       onClick={onOpen}
       title={title}
-      className="flex w-[116px] shrink-0 flex-col items-center gap-1 rounded-2xl px-0.5 py-1 text-center transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+      className="flex w-[92px] shrink-0 flex-col items-center gap-1 rounded-2xl px-0.5 py-1 text-center transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
     >
       <span className="grid h-16 w-16 place-items-center">
         {photoFailed ? (
@@ -210,14 +210,13 @@ function EmployeeFigure({
       </span>
       {employee.schedule ? (
         <span
-          className="inline-flex max-w-full items-center justify-center gap-0.5 rounded border border-dashed border-slate-300 px-1 py-0.5 text-[9px] font-semibold leading-tight text-slate-600"
+          className="whitespace-nowrap rounded border border-dashed border-slate-300 px-1 py-0.5 text-[10px] font-semibold leading-tight text-slate-600"
           title="Horário previsto"
         >
-          <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden />
           {employee.schedule}
         </span>
       ) : null}
-      <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-tight', PILL[employee.status])}>
+      <span className={cn('max-w-full rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold leading-tight', PILL[employee.status])}>
         {caption}
       </span>
       {punchLines.length > 0 ? (
@@ -258,7 +257,7 @@ function RoleSide({
       {people.length === 0 ? (
         <p className="py-6 text-center text-[11px] text-slate-400">Nenhum</p>
       ) : (
-        <div className="flex flex-nowrap justify-center gap-0.5 overflow-x-auto">
+        <div className="flex flex-wrap justify-center gap-x-0.5 gap-y-1">
           {people.map((employee) => (
             <EmployeeFigure
               key={employee.id}

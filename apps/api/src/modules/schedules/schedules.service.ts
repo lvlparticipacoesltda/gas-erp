@@ -241,7 +241,7 @@ function formatPrevistoFromSchedule(entry: {
   return '—';
 }
 
-/** Horário previsto do dia, curto, para o card do painel. Folga e férias ficam sem marca. */
+/** Entrada e saída do dia, para o card do painel. Folga e férias ficam sem marca. */
 function formatBoardSchedule(entry: {
   dayType: ScheduleDayType;
   startTime: string | null;
@@ -252,12 +252,7 @@ function formatBoardSchedule(entry: {
   if (!entry || isNonWorkingScheduleDay(entry.dayType)) return null;
   const start = sliceHm(entry.startTime);
   const end = sliceHm(entry.endTime);
-  const breakStart = sliceHm(entry.breakStart);
-  const breakEnd = sliceHm(entry.breakEnd);
-  if (start && end && breakStart && breakEnd) {
-    return `${start}–${breakStart} · ${breakEnd}–${end}`;
-  }
-  if (start && end) return `${start}–${end}`;
+  if (start && end) return `${start} - ${end}`;
   return null;
 }
 
