@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import { createRoot } from 'react-dom/client';
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
@@ -111,7 +110,7 @@ export function TimeClockLogPanel({
   stores,
   showStoreFilter,
   showRoleTabs,
-  backHref,
+  onBack,
   initialStoreId,
   initialUserId,
 }: {
@@ -120,7 +119,7 @@ export function TimeClockLogPanel({
   stores?: Array<{ id: string; name: string }>;
   showStoreFilter?: boolean;
   showRoleTabs?: boolean;
-  backHref: string;
+  onBack: () => void;
   initialStoreId?: string;
   initialUserId?: string;
 }) {
@@ -369,12 +368,13 @@ export function TimeClockLogPanel({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link
-          href={backHref}
+        <button
+          type="button"
+          onClick={onBack}
           className="text-sm font-medium text-brand hover:text-brand-dark"
         >
           ← Voltar
-        </Link>
+        </button>
         <Button
           type="button"
           variant="secondary"
