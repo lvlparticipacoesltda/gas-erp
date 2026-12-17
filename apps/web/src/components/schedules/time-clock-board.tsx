@@ -404,7 +404,7 @@ export function TimeClockBoard({
         </div>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid gap-4">
         {data?.stores.map((store) => {
           const attendants = store.employees.filter((employee) => employee.group === 'attendant');
           const drivers = store.employees.filter((employee) => employee.group === 'driver');
